@@ -1,0 +1,157 @@
+// apps/server/prisma/schema.prisma
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String    @id @default(cuid())
+  displayName    String    @unique
+  avatarId       String    @default("pawn-01")
+  role           String    @default("PLAYER")
+  pinHash        String?
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  lastSeenAt     DateTime?
+  invitedById    String?
+  invitedBy      User?     @relation("UserInvites", fields: [invitedById], references: [id])
+  invitees       User[]    @relation("UserInvites")
+  sessions       Session[]
+  invitesCreated Invite[]  @relation("InviteCreator")
+  redemptions    InviteRedemption[]
+  matches        MatchPlayer[]
+  roundScores    RoundScore[]
+  achievements   UserAchievement[]
+  hostedMatches  Match[]   @relation("MatchHost")
+
+  @@index([role])
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  userAgent String?
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+
+  @@index([userId])
+}
+
+model Invite {
+  id          String    @id @default(cuid())
+  token       String    @unique
+  label       String?
+  createdById String
+  createdBy   User      @relation("InviteCreator", fields: [createdById], references: [id])
+  maxUses     Int       @default(1)
+  usesCount   Int       @default(0)
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  redemptions InviteRedemption[]
+
+  @@index([createdById])
+}
+
+model InviteRedemption {
+  id         String   @id @default(cuid())
+  inviteId   String
+  invite     Invite   @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  redeemedAt DateTime @default(now())
+
+  @@unique([inviteId, userId])
+}
+
+model Match {
+  id           String    @id @default(cuid())
+  roomCode     String
+  gameSlug     String
+  hostId       String
+  host         User      @relation("MatchHost", fields: [hostId], references: [id])
+  status       String    @default("RUNNING")
+  settingsJson String    @default("{}")
+  roundsTotal  Int       @default(0)
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+  players      MatchPlayer[]
+  rounds       Round[]
+  achievements UserAchievement[]
+
+  @@index([gameSlug, endedAt])
+  @@index([hostId])
+}
+
+model MatchPlayer {
+  id         String  @id @default(cuid())
+  matchId    String
+  match      Match   @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User    @relation(fields: [userId], references: [id])
+  finalScore Int     @default(0)
+  placement  Int     @default(0)
+  isWinner   Boolean @default(false)
+  statsJson  String  @default("{}")
+
+  @@unique([matchId, userId])
+  @@index([userId])
+}
+
+model Round {
+  id          String    @id @default(cuid())
+  matchId     String
+  match       Match     @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  index       Int
+  summaryJson String    @default("{}")
+  startedAt   DateTime  @default(now())
+  endedAt     DateTime?
+  scores      RoundScore[]
+
+  @@unique([matchId, index])
+}
+
+model RoundScore {
+  id         String @id @default(cuid())
+  roundId    String
+  round      Round  @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User   @relation(fields: [userId], references: [id])
+  points     Int    @default(0)
+  detailJson String @default("{}")
+
+  @@unique([roundId, userId])
+}
+
+model Achievement {
+  id           String @id @default(cuid())
+  slug         String @unique
+  name         String
+  description  String
+  icon         String
+  tier         String @default("BRONZE")
+  criteriaJson String @default("{}")
+  users        UserAchievement[]
+}
+
+model UserAchievement {
+  id            String      @id @default(cuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievementId String
+  achievement   Achievement @relation(fields: [achievementId], references: [id])
+  matchId       String?
+  match         Match?      @relation(fields: [matchId], references: [id])
+  unlockedAt    DateTime    @default(now())
+
+  @@unique([userId, achievementId])
+  @@index([userId])
+}

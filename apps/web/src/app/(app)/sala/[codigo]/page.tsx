@@ -1,0 +1,389 @@
+// apps/web/src/app/(app)/sala/[codigo]/page.tsx
+"use client";
+
+import { use, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { getSocket } from "@/lib/socket";
+import { getMe } from "@/lib/api";
+import { useRoom } from "@/hooks/useRoom";
+import PlayerSeatCard from "@/components/lobby/PlayerSeat";
+import LobbySettings, { getRoomTheme } from "@/components/lobby/LobbySettings";
+import ReactionBar from "@/components/lobby/ReactionBar";
+import ReactionLayer from "@/components/reactions/ReactionLayer";
+import { GAME_BOARDS } from "@/features/games/registry";
+import { GAME_META, S2C, type Ack, type PublicUser } from "@jogos/shared";
+
+interface GameView {
+  matchId: string;
+  gameSlug: string;
+  roundIndex: number;
+  version: number;
+  state: any;
+  totals?: Record<string, number>;
+}
+
+interface RoundResultView {
+  roundIndex: number;
+  results: { userId: string; points: number }[];
+  totals: { userId: string; score: number }[];
+  nextRound: { index: number; startsAt: number } | null;
+}
+
+interface StandingsView {
+  matchId: string;
+  standings: { userId: string; score: number; placement: number; isWinner: boolean; name?: string }[];
+  achievements: { userId?: string; slug: string }[];
+  mvpUserId: string | null;
+}
+
+export default function SalaPage({ params }: { params: Promise<{ codigo: string }> }) {
+  const { codigo } = use(params);
+  const code = codigo.toUpperCase();
+  const router = useRouter();
+  const roomRef = useRef<HTMLDivElement | null>(null);
+  const versionRef = useRef<{ matchId: string; version: number }>({ matchId: "", version: 0 });
+  const toastTimer = useRef<number | null>(null);
+
+  const [me, setMe] = useState<string | null>(null);
+  const [meLoaded, setMeLoaded] = useState(false);
+  const [game, setGame] = useState<GameView | null>(null);
+  const [roundResult, setRoundResult] = useState<RoundResultView | null>(null);
+  const [standings, setStandings] = useState<StandingsView | null>(null);
+  const [toast, setToast] = useState<{ text: string; err: boolean } | null>(null);
+
+  const { room, canStart, connected, loading, error, closed, reactions, sendReaction, emit, actions } = useRoom(code);
+
+  const showToast = useCallback((text: string, err: boolean) => {
+    setToast({ text, err });
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    getMe()
+      .then((user: PublicUser | null) => {
+        if (!alive) return;
+        if (!user) {
+          router.replace("/login");
+          return;
+        }
+        setMe(user.id);
+        setMeLoaded(true);
+      })
+      .catch(() => {
+        if (alive) router.replace("/login");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [router]);
+
+  useEffect(() => {
+    const socket = getSocket();
+    const onState = (payload: GameView) => {
+      const current = versionRef.current;
+      if (payload.matchId === current.matchId && payload.version <= current.version) return;
+      versionRef.current = { matchId: payload.matchId, version: payload.version };
+      setGame(payload);
+      setRoundResult(null);
+      setStandings(null);
+    };
+    const onRound = (payload: RoundResultView) => {
+      setRoundResult(payload);
+    };
+    const onMatch = (payload: StandingsView) => {
+      setStandings(payload);
+      setGame(null);
+      setRoundResult(null);
+      versionRef.current = { matchId: "", version: 0 };
+    };
+    socket.on(S2C.GAME_STARTED, onState);
+    socket.on(S2C.GAME_STATE, onState);
+    socket.on(S2C.ROUND_ENDED, onRound);
+    socket.on(S2C.MATCH_ENDED, onMatch);
+    return () => {
+      socket.off(S2C.GAME_STARTED, onState);
+      socket.off(S2C.GAME_STATE, onState);
+      socket.off(S2C.ROUND_ENDED, onRound);
+      socket.off(S2C.MATCH_ENDED, onMatch);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  const theme = getRoomTheme(room ? room.themeId : "feltro");
+  const themeStyle = useMemo(() => Object.assign({}, theme.vars) as unknown as CSSProperties, [theme]);
+
+  const isHost = room !== null && room.hostId === me;
+  const seated = room !== null && room.players.some((seat) => seat.userId === me);
+  const isSpectator = room !== null && room.spectators.some((entry) => entry.userId === me);
+  const freeSeats = room ? Math.max(0, room.settings.seatsMax - room.players.length) : 0;
+  const Board = room ? GAME_BOARDS[room.gameSlug] : undefined;
+  const turnUserId = game && game.state ? String(game.state.turnUserId ?? "") : "";
+  const deadlineAt = game && game.state ? Number(game.state.deadlineAt ?? 0) : 0;
+  const turnSeconds = game && game.state ? Number(game.state.turnSeconds ?? 30) : 30;
+
+  const sendAction = useCallback(
+    (action: Record<string, unknown>): Promise<Ack<unknown>> => emit("game:action", { action }),
+    [emit]
+  );
+
+  function liveScore(userId: string, fallback: number): number {
+    if (!game || !game.state) return fallback;
+    const base = game.totals && Number.isFinite(Number(game.totals[userId])) ? Number(game.totals[userId]) : fallback;
+    if (game.state.game === "memoria") {
+      const pairs = Number(game.state.pairsBy && game.state.pairsBy[userId]) || 0;
+      const bonus = Number(game.state.bonusBy && game.state.bonusBy[userId]) || 0;
+      return base + pairs * 10 + bonus * 5;
+    }
+    if (game.state.game === "forca") {
+      const correct = Number(game.state.correctBy && game.state.correctBy[userId]) || 0;
+      return base + correct * 10;
+    }
+    return base;
+  }
+
+  async function leaveRoom() {
+    await actions.leave();
+    router.push("/salao");
+  }
+
+  function copyCode() {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(code).then(
+        () => showToast("Código " + code + " copiado.", false),
+        () => showToast("Código da sala: " + code, false)
+      );
+    } else {
+      showToast("Código da sala: " + code, false);
+    }
+  }
+
+  function nameOf(userId: string): string {
+    if (!room) return "Jogador";
+    const seat = room.players.find((entry) => entry.userId === userId);
+    if (seat) return seat.displayName;
+    const spectator = room.spectators.find((entry) => entry.userId === userId);
+    if (spectator) return spectator.displayName;
+    return "Jogador";
+  }
+
+  if (!meLoaded || loading) {
+    return (
+      <main className="mx-auto w-full max-w-5xl px-4 py-10">
+        <div className="card-wood p-6 text-center" style={{ color: "var(--color-ink)" }}>
+          <p className="font-display text-xl font-bold">Entrando na sala {code}</p>
+          <p className="mt-2 text-sm opacity-70">Sincronizando com a mesa.</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (closed || error || !room) {
+    const reason = closed ?? error ?? "ROOM_NOT_FOUND";
+    return (
+      <main className="mx-auto w-full max-w-5xl px-4 py-10">
+        <div className="card-wood p-6 text-center" style={{ color: "var(--color-ink)" }}>
+          <p className="font-display text-xl font-bold">Sala indisponível</p>
+          <p className="mt-2 text-sm opacity-70">Motivo: {reason}</p>
+          <Link href="/salao" className="btn-felt mt-5 inline-block">
+            Voltar ao salão
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <div ref={roomRef} data-theme={theme.id} style={themeStyle} className="min-h-dvh bg-[color:var(--color-felt-900)] pb-28">
+      <div className="mx-auto w-full max-w-6xl px-4 py-6">
+        <header className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl font-bold text-[color:var(--color-paper)]">
+              {GAME_META[room.gameSlug].name}
+            </h1>
+            <button
+              type="button"
+              onClick={copyCode}
+              className="text-sm text-[color:var(--color-paper)] opacity-75 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--color-brass-300)]"
+            >
+              Código {room.code} (copiar)
+            </button>
+          </div>
+
+          <span className="rounded-full border border-[color:var(--color-brass-500)]/40 px-3 py-1 text-xs font-semibold text-[color:var(--color-paper)]">
+            {connected ? "ao vivo" : "reconectando"}
+          </span>
+          <span className="rounded-full border border-[color:var(--color-brass-500)]/40 px-3 py-1 text-xs font-semibold text-[color:var(--color-paper)]">
+            {room.players.length}/{room.settings.seatsMax} à mesa
+          </span>
+          <span className="rounded-full border border-[color:var(--color-brass-500)]/40 px-3 py-1 text-xs font-semibold text-[color:var(--color-paper)]">
+            {room.spectators.length} assistindo
+          </span>
+          <span className="rounded-full border border-[color:var(--color-brass-500)]/40 px-3 py-1 text-xs font-semibold text-[color:var(--color-paper)]">
+            {theme.name}
+          </span>
+
+          <button
+            type="button"
+            onClick={leaveRoom}
+            className="ml-auto rounded-full border border-[color:var(--color-brass-500)]/50 px-4 py-1.5 text-sm font-semibold text-[color:var(--color-paper)] transition hover:bg-[color:var(--color-felt-700)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--color-brass-300)]"
+          >
+            Sair da sala
+          </button>
+        </header>
+
+        {isSpectator && (
+          <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-[color:var(--color-brass-500)]/40 bg-[color:var(--color-felt-700)] px-4 py-3 text-sm text-[color:var(--color-paper)]">
+            <span>
+              <b>Modo espectador.</b> Você acompanha a mesa em tempo real e pode reagir, mas não joga.
+            </span>
+            <button
+              type="button"
+              disabled={freeSeats === 0}
+              onClick={() => actions.sit()}
+              className="ml-auto rounded-xl bg-[color:var(--color-brass-500)] px-4 py-2 text-sm font-bold text-[color:var(--color-ink)] disabled:opacity-50"
+            >
+              {freeSeats === 0 ? "Mesa cheia" : "Sentar à mesa"}
+            </button>
+          </div>
+        )}
+
+        <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="min-w-0 space-y-5">
+            <section
+              className="rounded-3xl border-8 border-[color:var(--color-wood-700)] p-4 sm:p-6"
+              style={{
+                background:
+                  "radial-gradient(120% 90% at 50% 20%, var(--color-felt-500) 0%, var(--color-felt-700) 58%, var(--color-felt-900) 100%)",
+              }}
+              aria-label="Mesa de jogo"
+            >
+              {game && Board ? (
+                <Board state={game.state} me={me} send={sendAction} players={room.players} />
+              ) : (
+                <div className="py-10 text-center text-[color:var(--color-paper)]">
+                  <p className="font-display text-xl font-bold">
+                    {room.phase === "ENDED" ? "Partida encerrada" : "Aguardando o início"}
+                  </p>
+                  <p className="mt-2 text-sm opacity-75">
+                    {isHost
+                      ? "Marque-se como pronto e inicie quando todos estiverem prontos."
+                      : "O anfitrião inicia a partida quando todos estiverem prontos."}
+                  </p>
+                </div>
+              )}
+            </section>
+
+            <section aria-label="Jogadores" className="grid gap-2 sm:grid-cols-2">
+              {room.players.map((seat) => (
+                <PlayerSeatCard
+                  key={seat.userId}
+                  seat={seat}
+                  isHost={seat.userId === room.hostId}
+                  isMe={seat.userId === me}
+                  isTurn={seat.userId === turnUserId}
+                  deadlineAt={deadlineAt}
+                  turnSeconds={turnSeconds}
+                  liveScore={liveScore(seat.userId, seat.score)}
+                  canKick={isHost}
+                  onKick={(userId) => actions.kick(userId)}
+                />
+              ))}
+              {room.players.length === 0 && (
+                <p className="text-sm text-[color:var(--color-paper)] opacity-75">Ninguém sentado ainda.</p>
+              )}
+            </section>
+
+            {roundResult && (
+              <section className="card-wood p-4" style={{ color: "var(--color-ink)" }} aria-live="polite">
+                <h2 className="font-display text-lg font-bold">Fim da rodada {roundResult.roundIndex}</h2>
+                <ul className="mt-2 space-y-1 text-sm">
+                  {roundResult.totals.map((entry) => (
+                    <li key={entry.userId} className="flex justify-between">
+                      <span>{nameOf(entry.userId)}</span>
+                      <span className="font-bold">{entry.score} pts</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs opacity-70">
+                  {roundResult.nextRound ? "Próxima rodada em instantes." : "Encerrando a partida."}
+                </p>
+              </section>
+            )}
+
+            {standings && (
+              <section className="card-wood p-4" style={{ color: "var(--color-ink)" }} aria-live="polite">
+                <h2 className="font-display text-lg font-bold">Resultado final</h2>
+                <ol className="mt-2 space-y-1 text-sm">
+                  {standings.standings.map((entry) => (
+                    <li key={entry.userId} className="flex justify-between">
+                      <span>
+                        {entry.placement}. {entry.name ?? nameOf(entry.userId)}
+                        {entry.isWinner ? " (vencedor)" : ""}
+                      </span>
+                      <span className="font-bold">{entry.score} pts</span>
+                    </li>
+                  ))}
+                </ol>
+                {standings.achievements.length > 0 && (
+                  <p className="mt-2 text-xs font-semibold text-[color:var(--color-brass-500)]">
+                    Medalhas: {standings.achievements.map((entry) => entry.slug).join(", ")}
+                  </p>
+                )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {isHost && (
+                    <button
+                      type="button"
+                      onClick={() => actions.restart()}
+                      className="rounded-xl bg-[color:var(--color-felt-700)] px-4 py-2 text-sm font-semibold text-[color:var(--color-paper)]"
+                    >
+                      Jogar revanche
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setStandings(null)}
+                    className="rounded-xl border border-[color:var(--color-wood-700)]/40 px-4 py-2 text-sm font-semibold"
+                  >
+                    Fechar resultado
+                  </button>
+                </div>
+              </section>
+            )}
+          </div>
+
+          <aside className="min-w-0">
+            <LobbySettings room={room} me={me} canStart={canStart} onEmit={emit} onToast={showToast} />
+          </aside>
+        </div>
+      </div>
+
+      <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2">
+        <ReactionBar onSend={sendReaction} disabled={!connected} showHint />
+      </div>
+
+      <ReactionLayer items={reactions} />
+
+      {toast && (
+        <div
+          role={toast.err ? "alert" : "status"}
+          className={
+            "fixed left-1/2 top-24 z-[70] -translate-x-1/2 rounded-full px-4 py-2 text-sm font-semibold shadow-lg " +
+            (toast.err
+              ? "bg-[color:var(--color-brass-500)] text-[color:var(--color-ink)]"
+              : "bg-[color:var(--color-felt-700)] text-[color:var(--color-paper)]")
+          }
+        >
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,52 @@
+// apps/server/src/engine/GamePlugin.ts
+import type { PlayerSeat } from "@jogos/shared";
+
+export interface GameContext {
+  rng: { int(maxExclusive: number): number };
+  setTimer(ms: number, id: string): void;
+  clearTimer(id: string): void;
+  log?(message: string): void;
+}
+
+export interface GameAction {
+  type: string;
+  [key: string]: unknown;
+}
+
+export interface ActionResult<S> {
+  state: S;
+  roundOver?: boolean;
+  error?: string;
+}
+
+export interface RoundResult {
+  points: Record<string, number>;
+  detail?: Record<string, unknown>;
+  summary?: Record<string, unknown>;
+}
+
+export interface GamePlugin<S = unknown> {
+  slug: string;
+  minPlayers: number;
+  maxPlayers: number;
+  defaultSettings: Record<string, unknown>;
+  ctx?: GameContext;
+
+  init(
+    ctx: GameContext,
+    seats: PlayerSeat[],
+    settings: Record<string, unknown>,
+    roundIndex: number,
+    now: number
+  ): S;
+
+  applyAction(state: S, action: GameAction, byUserId: string, now: number): ActionResult<S>;
+
+  onTimer?(state: S, timerId: string, now: number): ActionResult<S>;
+
+  publicState(state: S, forUserId: string): unknown;
+
+  roundResult(state: S): RoundResult | null;
+
+  isMatchOver(state: S): boolean;
+}
