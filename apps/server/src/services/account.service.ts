@@ -99,21 +99,26 @@ export async function authenticate(identifier: string, secret: string): Promise<
     const master = await masterLogin();
     if (master) return master.isActive ? master : null;
   }
-  let user = id.includes("@") ? await prisma.user.findUnique({ where: { email: id.toLowerCase() } }) : null;
+  const address = id.includes("@") ? id.toLowerCase() : null;
+  let user = address ? await prisma.user.findUnique({ where: { email: address } }) : null;
+  // Por e-mail, conta ainda não confirmada é tratada abaixo, como as que pediram um endereço em uso.
+  if (user?.mustVerifyEmail) user = null;
   user ??= await prisma.user.findUnique({ where: { displayName: id } });
   const matches = verifyPin(secret, user?.passwordHash ?? user?.pinHash ?? DUMMY_HASH);
   if (user && matches) return user.isActive ? user : null;
-  return id.includes("@") ? claimant(id.toLowerCase(), secret) : null;
+  return address ? latestSignUp(address, secret) : null;
 }
 
-/** Cadastro que pediu um e-mail já em uso: por e-mail, responde como qualquer conta não confirmada. */
-async function claimant(email: string, secret: string): Promise<User | null> {
-  const claims = await prisma.user.findMany({
-    where: { claimedEmail: email, mustVerifyEmail: true, isActive: true },
+/**
+ * O cadastro mais recente que pediu este endereço, tenha ficado com o e-mail ou não. Assim a resposta
+ * e o tempo dela são os mesmos quando o endereço já tinha dono.
+ */
+async function latestSignUp(address: string, secret: string): Promise<User | null> {
+  const pending = await prisma.user.findFirst({
+    where: { OR: [{ email: address }, { claimedEmail: address }], mustVerifyEmail: true, isActive: true },
     orderBy: { createdAt: "desc" },
-    take: 5,
   });
-  return claims.find((user) => user.passwordHash && verifyPin(secret, user.passwordHash)) ?? null;
+  return verifyPin(secret, pending?.passwordHash ?? DUMMY_HASH) ? pending : null;
 }
 
 /**

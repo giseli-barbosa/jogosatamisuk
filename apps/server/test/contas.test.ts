@@ -326,6 +326,13 @@ test("cadastro, convite e Perfil respondem igual para e-mail livre ou já usado"
   assert.equal((await login(owner.email, "chute-errado")).body.error.code, "BAD_CREDENTIALS");
   assert.equal((await login(owner.email, owner.password)).status, 200, "a conta de quem é dono não muda");
   assert.equal((await signUp("Sonda usada", "terceiro@example.com")).body.error.code, "NAME_TAKEN");
+  // Um segundo cadastro com o mesmo endereço muda as respostas do mesmo jeito nos dois casos.
+  const second = [["Sonda livre 2", "livre@example.com"], ["Sonda usada 2", owner.email]];
+  for (const [displayName, email] of second) {
+    await app.post("/auth/register", { displayName, email, password: "outra-senha-9" });
+    assert.equal((await login(email, "senha-da-sonda")).body.error.code, "BAD_CREDENTIALS");
+    assert.equal((await login(email, "outra-senha-9")).body.error.code, "EMAIL_UNVERIFIED");
+  }
 
   const admin = await app.admin();
   const token = (await app.post("/admin/invites", { maxUses: 1 }, admin)).body.data.invite.token;
