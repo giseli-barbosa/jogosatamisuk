@@ -46,9 +46,13 @@ test("cadastro só entra depois de confirmar o e-mail; guarda hash e usa cookie 
   assert.equal(url.searchParams.get("next"), "/entrar/ABC123?assistir=1");
   const saved = await app.prisma.emailVerification.findFirstOrThrow({ where: { email: "ana@example.com" } });
   assert.notEqual(saved.tokenHash, tokenOf(url));
-  const ana = await app.post("/auth/confirm-email", { token: tokenOf(url) });
+  const confirm = (password: string) => app.post("/auth/confirm-email", { token: tokenOf(url), password });
+  const info = await app.post("/auth/confirm-email/info", { token: tokenOf(url) });
+  assert.deepEqual(info.body.data, { displayName: "Ana" });
+  assert.equal((await confirm("errada-123")).body.error.code, "BAD_CREDENTIALS", "o link sozinho não basta");
+  const ana = await confirm("girassol-9");
   assert.equal(ana.body.data.signedIn, true);
-  assert.equal((await app.post("/auth/confirm-email", { token: tokenOf(url) })).body.error.code, "CONFIRM_INVALID");
+  assert.equal((await confirm("girassol-9")).body.error.code, "CONFIRM_INVALID");
   assert.match(ana.setCookie, /HttpOnly/);
   assert.match(ana.setCookie, /SameSite=Lax/);
   assert.equal((await app.get("/auth/me", ana.cookie)).body.data.user.displayName, "Ana");
@@ -100,7 +104,10 @@ test("quem usa nome e PIN continua entrando e pode completar a conta sem perder 
 
   assert.equal((await login("vovo@example.com", "nova-senha-1")).status, 401, "o e-mail ainda não foi confirmado");
   assert.equal((await login("Vovó", "nova-senha-1")).status, 200, "ninguém fica trancado para fora");
-  const confirmed = await app.post("/auth/confirm-email", { token: tokenOf(await link("/confirmar-email")) });
+  const confirmed = await app.post("/auth/confirm-email", {
+    token: tokenOf(await link("/confirmar-email")),
+    password: body.password,
+  });
   assert.equal(confirmed.body.data.signedIn, false);
   const upgraded = await login("vovo@example.com", "nova-senha-1");
   assert.equal(upgraded.body.data.user.id, old.body.data.user.id);
@@ -173,7 +180,8 @@ test("link de confirmação vencido não vale; reenviar gera outro, com limite e
   await app.post("/auth/register", body);
   const old = tokenOf(await link("/confirmar-email"));
   await app.prisma.emailVerification.updateMany({ data: { expiresAt: new Date(0) } });
-  assert.equal((await app.post("/auth/confirm-email", { token: old })).body.error.code, "CONFIRM_INVALID");
+  const confirm = (token: string) => app.post("/auth/confirm-email", { token, password: body.password });
+  assert.equal((await confirm(old)).body.error.code, "CONFIRM_INVALID");
 
   const known = await app.post("/auth/resend-confirmation", { email: body.email, next: "//site-ruim.com" });
   const unknown = await app.post("/auth/resend-confirmation", { email: "nada@example.com" });
@@ -181,10 +189,14 @@ test("link de confirmação vencido não vale; reenviar gera outro, com limite e
   const url = await link("/confirmar-email");
   assert.equal(url.search, "", "endereço externo é descartado");
 
-  for (let i = 0; i < 4; i += 1) await app.post("/auth/resend-confirmation", { email: body.email });
+  await app.post("/auth/resend-confirmation", { email: body.email });
+  const newest = await link("/confirmar-email");
+  assert.equal((await confirm(tokenOf(url))).body.error.code, "CONFIRM_INVALID", "reenviar anula o anterior");
+
+  for (let i = 0; i < 3; i += 1) await app.post("/auth/resend-confirmation", { email: body.email });
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal(await app.prisma.emailVerification.count({ where: { email: body.email } }), 3);
-  assert.equal((await app.post("/auth/confirm-email", { token: tokenOf(url) })).status, 200);
+  assert.equal((await confirm(tokenOf(newest))).status, 200);
 });
 
 test("trocar o e-mail só vale depois de confirmar no endereço novo", async (t) => {
@@ -194,7 +206,7 @@ test("trocar o e-mail só vale depois de confirmar no endereço novo", async (t)
   const reply = await app.post("/me/credentials", { current: password, email: "novo@example.com" }, cookie);
   assert.deepEqual([reply.body.data.email, reply.body.data.pendingEmail], [email, "novo@example.com"]);
   const token = tokenOf(await link("/confirmar-email"));
-  await app.post("/auth/confirm-email", { token });
+  await app.post("/auth/confirm-email", { token, password });
   assert.equal((await app.prisma.user.findUniqueOrThrow({ where: { id } })).email, "novo@example.com");
 });
 
@@ -252,6 +264,46 @@ test("convite de acesso cria conta com e-mail; o admin pode liberar quem não co
 
   const link = catchLinks(t);
   await app.post("/auth/resend-confirmation", { email: "mel@example.com" });
-  const confirmed = await app.post("/auth/confirm-email", { token: tokenOf(await link("/confirmar-email")) });
+  const confirmed = await app.post("/auth/confirm-email", {
+    token: tokenOf(await link("/confirmar-email")),
+    password: body.password,
+  });
   assert.equal(confirmed.body.data.signedIn, false, "o link não abre sessão em conta já liberada");
+});
+
+test("quem só recebeu o e-mail não ativa a conta alheia, e toma o endereço de volta pela senha", async (t) => {
+  const link = catchLinks(t);
+  const email = "vitima@example.com";
+  await app.post("/auth/register", { displayName: "Intruso", email, password: "senha-do-intruso" });
+  const token = tokenOf(await link("/confirmar-email"));
+  assert.equal((await app.post("/auth/confirm-email", { token, password: "chute-qualquer" })).status, 401);
+
+  await app.post("/auth/forgot", { email });
+  await app.post("/auth/reset", { token: tokenOf(await link("/redefinir-senha")), password: "senha-da-dona" });
+  assert.equal((await login(email, "senha-da-dona")).status, 200);
+  assert.equal((await login(email, "senha-do-intruso")).status, 401);
+  const late = await app.post("/auth/confirm-email", { token, password: "senha-da-dona" });
+  assert.equal(late.body.error.code, "CONFIRM_INVALID", "o link do intruso morre com a troca de senha");
+});
+
+test("o mesmo link de senha usado duas vezes ao mesmo tempo só vale uma", async (t) => {
+  const link = catchLinks(t);
+  const { email } = await app.account("Nara");
+  await app.post("/auth/forgot", { email });
+  const token = tokenOf(await link("/redefinir-senha"));
+  const replies = await Promise.all(
+    ["senha-um-123", "senha-dois-123"].map((password) => app.post("/auth/reset", { token, password }))
+  );
+  assert.deepEqual(replies.map((reply) => reply.status).sort(), [200, 400]);
+});
+
+test("se o endereço novo ganha dono antes da confirmação, nada muda", async (t) => {
+  const link = catchLinks(t);
+  const { cookie, id, email, password } = await app.account("Otto");
+  await app.post("/me/credentials", { current: password, email: "disputado@example.com" }, cookie);
+  await link("/confirmar-email"); // o do cadastro
+  const token = tokenOf(await link("/confirmar-email"));
+  await app.prisma.user.create({ data: { displayName: "Chegou antes", email: "disputado@example.com" } });
+  assert.equal((await app.post("/auth/confirm-email", { token, password })).body.error.code, "EMAIL_TAKEN");
+  assert.equal((await app.prisma.user.findUniqueOrThrow({ where: { id } })).email, email);
 });

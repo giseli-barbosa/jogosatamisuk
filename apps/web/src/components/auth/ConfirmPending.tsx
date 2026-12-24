@@ -61,7 +61,7 @@ export default function ConfirmPending({ email: initial, next, sent }: {
           disabled={pending}
         />
       )}
-      {resent && <Notice>Pedido recebido. Se a conta ainda precisar de confirmação, o link chega em instantes.</Notice>}
+      {resent && <Notice>Pedido recebido. Se a conta ainda precisar de confirmação, o link chega em instantes. Se não chegar, tente de novo mais tarde.</Notice>}
       <Notice error>{error}</Notice>
       <button type="submit" className="btn-felt w-full" disabled={pending || resent}>
         {pending ? "Enviando…" : "Reenviar o link"}

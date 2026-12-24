@@ -134,7 +134,7 @@ export function sendEmailVerification(to: string, name: string, url: string, hou
   return send(to, {
     subject: "Confirme seu e-mail",
     title: "Confirme seu e-mail",
-    paragraphs: [`Olá, ${name}! Falta só confirmar que este e-mail é seu.`, `O link vale por ${hours} horas.`],
+    paragraphs: [`Olá, ${name}! Falta só confirmar que este e-mail é seu.`, `O link vale por ${hours} horas. Para confirmar, a página pede a senha da conta.`],
     button: { label: "Confirmar e-mail", url },
     footer: "Se você não fez este pedido, ignore esta mensagem e não abra o link.",
   });

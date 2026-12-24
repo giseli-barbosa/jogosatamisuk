@@ -52,7 +52,8 @@ test("com a chave, o cadastro envia a confirmação e, depois de confirmar, as b
   assert.match(mail.text, /24 horas/);
   const token = /\/confirmar-email#([\w-]{43})/.exec(mail.text)![1];
   assert.ok(mail.html.includes(token));
-  assert.equal((await app.post("/auth/confirm-email", { token })).body.data.signedIn, true);
+  const confirmed = await app.post("/auth/confirm-email", { token, password: "girassol-9" });
+  assert.equal(confirmed.body.data.signedIn, true);
   await received(email, /Boas-vindas/);
 });
 
@@ -115,6 +116,18 @@ test("envio recusado pelo Resend não gasta a cota da conta", async (t) => {
   answer = accept;
   await app.post("/auth/resend-confirmation", { email });
   await received(email, /Confirme/);
+});
+
+test("reenvio que falha não derruba o link que a pessoa já tem", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const email = "pia@example.com";
+  await signUp("Pia", email);
+  const { mail } = await received(email, /Confirme/);
+  const token = /\/confirmar-email#([\w-]{43})/.exec(mail.text)![1];
+  answer = () => Response.json({ name: "validation_error" }, { status: 403 });
+  await app.post("/auth/resend-confirmation", { email });
+  await pause();
+  assert.equal((await app.post("/auth/confirm-email", { token, password: "girassol-9" })).status, 200);
 });
 
 test("o painel sabe que o envio está ligado", async () => {
