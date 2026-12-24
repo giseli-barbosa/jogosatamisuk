@@ -1,67 +1,34 @@
 // apps/server/src/http/router.ts
-import { Router, json, type Request, type Response, type NextFunction } from "express";
+import { Router, json, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
-import { GAME_SLUGS, type GameSlug, type PublicUser } from "@jogos/shared";
+import { GAME_SLUGS, type GameSlug } from "@jogos/shared";
 import { prisma } from "../db/client";
 import { config } from "../config";
 import * as auth from "../services/auth.service";
+import * as accounts from "../services/account.service";
 import * as invites from "../services/invite.service";
+import { mailEnabled } from "../services/mail.service";
+import { computeRanking } from "../services/ranking.service";
+import { disconnectSessions, disconnectUser, getIo } from "../realtime/hub";
+import { rooms } from "../realtime/rooms/RoomManager";
+import { adminRouter } from "./admin.router";
+import {
+  authLimiter,
+  clearSessionCookie,
+  fail,
+  failKnown,
+  failedLogins,
+  limitByIp,
+  publicUser,
+  readToken,
+  requireSession,
+  setSessionCookie,
+  wrap,
+  type AuthedRequest,
+} from "./common";
 
 export const api = Router();
 api.use(json({ limit: "16kb" }));
-
-const COOKIE = "jogos_session";
-type AuthedRequest = Request & { user: PublicUser };
-
-type AsyncHandler = (req: Request, res: Response, next: NextFunction) => Promise<unknown>;
-
-function wrap(handler: AsyncHandler) {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    Promise.resolve(handler(req, res, next)).catch(next);
-  };
-}
-
-export function readToken(req: Request): string | undefined {
-  const header = req.headers.cookie ?? "";
-  const match = header.match(/(?:^|;\s*)jogos_session=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : undefined;
-}
-
-function setSessionCookie(res: Response, token: string, expiresAt: Date): void {
-  const parts = [
-    COOKIE + "=" + token,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax",
-    "Expires=" + expiresAt.toUTCString(),
-  ];
-  if (config.isProd) parts.push("Secure");
-  res.setHeader("Set-Cookie", parts.join("; "));
-}
-
-function clearSessionCookie(res: Response): void {
-  const parts = [COOKIE + "=", "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0"];
-  if (config.isProd) parts.push("Secure");
-  res.setHeader("Set-Cookie", parts.join("; "));
-}
-
-function publicUser(user: {
-  id: string;
-  displayName: string;
-  avatarId: string;
-  role: string;
-}): PublicUser {
-  return {
-    id: user.id,
-    displayName: user.displayName,
-    avatarId: user.avatarId,
-    role: user.role === "ADMIN" ? "ADMIN" : "PLAYER",
-  };
-}
-
-function fail(res: Response, status: number, code: string, message?: string): void {
-  res.status(status).json({ ok: false, error: message ? { code, message } : { code } });
-}
 
 api.use((req: Request, res: Response, next: NextFunction) => {
   if (req.method === "POST" || req.method === "DELETE" || req.method === "PATCH") {
@@ -74,51 +41,35 @@ api.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-const authHits = new Map<string, { count: number; resetAt: number }>();
+const avatarSchema = z.string().max(24).optional();
 
-function authLimiter(req: Request, res: Response, next: NextFunction): void {
-  const ip = req.ip ?? "unknown";
-  const now = Date.now();
-  const entry = authHits.get(ip);
-  if (!entry || entry.resetAt < now) {
-    authHits.set(ip, { count: 1, resetAt: now + 60_000 });
-    next();
-    return;
-  }
-  entry.count += 1;
-  if (entry.count > 10) {
-    fail(res, 429, "RATE_LIMITED");
-    return;
-  }
-  next();
-}
-
-setInterval(() => {
-  const now = Date.now();
-  const keys = Array.from(authHits.keys());
-  for (let i = 0; i < keys.length; i += 1) {
-    const entry = authHits.get(keys[i]);
-    if (!entry || entry.resetAt < now) authHits.delete(keys[i]);
-  }
-}, 5 * 60_000).unref();
-
-async function requireSession(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const session = await auth.sessionByToken(readToken(req));
-  if (!session) {
-    fail(res, 401, "UNAUTHORIZED");
-    return;
-  }
-  (req as AuthedRequest).user = publicUser(session.user);
-  next();
-}
-
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  if ((req as AuthedRequest).user?.role !== "ADMIN") {
-    fail(res, 403, "FORBIDDEN");
-    return;
-  }
-  next();
-}
+api.post(
+  "/auth/register",
+  authLimiter,
+  wrap(async (req, res) => {
+    const parsed = z
+      .object({
+        displayName: accounts.displayNameSchema,
+        email: accounts.emailSchema,
+        password: accounts.passwordSchema,
+        avatarId: avatarSchema,
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      const field = String(parsed.error.issues[0]?.path[0] ?? "");
+      const codes: Record<string, string> = { displayName: "BAD_NAME", email: "BAD_EMAIL", password: "BAD_PASSWORD" };
+      fail(res, 400, codes[field] ?? "INVALID_BODY");
+      return;
+    }
+    try {
+      const { user, session } = await accounts.register(parsed.data, req.headers["user-agent"]);
+      setSessionCookie(res, session.token, session.expiresAt);
+      res.json({ ok: true, data: { user: publicUser(user) } });
+    } catch (error) {
+      failKnown(res, error);
+    }
+  })
+);
 
 api.post(
   "/auth/redeem",
@@ -128,7 +79,7 @@ api.post(
       .object({
         token: z.string().min(10).max(128),
         displayName: z.string().min(2).max(24),
-        avatarId: z.string().max(24).optional(),
+        avatarId: avatarSchema,
         pin: z.string().min(4).max(12),
       })
       .safeParse(req.body);
@@ -151,22 +102,36 @@ api.post(
   })
 );
 
+// Dois formatos: { identifier, password } (e-mail ou nome) e o antigo { displayName, pin }.
+const loginSchema = z.union([
+  z.object({ identifier: z.string().min(1).max(254), password: z.string().min(1).max(128) }),
+  z
+    .object({ displayName: z.string().min(1).max(24), pin: z.string().min(1).max(12) })
+    .transform((old) => ({ identifier: old.displayName, password: old.pin })),
+]);
+
 api.post(
   "/auth/login",
   authLimiter,
   wrap(async (req, res) => {
-    const parsed = z
-      .object({ displayName: z.string().min(1).max(24), pin: z.string().min(1).max(12) })
-      .safeParse(req.body);
+    const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
       fail(res, 400, "INVALID_BODY");
       return;
     }
-    const user = await prisma.user.findUnique({ where: { displayName: parsed.data.displayName } });
-    if (!user || !user.pinHash || !user.isActive || !auth.verifyPin(parsed.data.pin, user.pinHash)) {
+    const { identifier, password } = parsed.data;
+    const key = "login:" + identifier.trim().toLowerCase();
+    if (failedLogins.blocked(key)) {
+      fail(res, 429, "RATE_LIMITED");
+      return;
+    }
+    const user = await accounts.authenticate(identifier, password);
+    if (!user) {
+      failedLogins.add(key);
       fail(res, 401, "BAD_CREDENTIALS");
       return;
     }
+    failedLogins.clear(key);
     const session = await auth.createSession(user.id, req.headers["user-agent"]);
     await prisma.user.update({ where: { id: user.id }, data: { lastSeenAt: new Date() } });
     setSessionCookie(res, session.token, session.expiresAt);
@@ -177,160 +142,186 @@ api.post(
 api.post(
   "/auth/logout",
   wrap(async (req, res) => {
-    await auth.revokeToken(readToken(req));
+    const sessionId = await auth.revokeToken(readToken(req));
+    if (sessionId) disconnectSessions([sessionId]);
     clearSessionCookie(res);
     res.json({ ok: true, data: {} });
   })
 );
 
-api.get(
-  "/auth/me",
-  wrap(async (req, res) => {
-    await new Promise<void>((resolve) => requireSession(req, res, () => resolve()));
-    if (res.headersSent) return;
-    res.json({ ok: true, data: { user: (req as AuthedRequest).user } });
-  })
-);
+api.get("/auth/me", requireSession, (req, res) => {
+  const { user, sessionExpiresAt } = req as AuthedRequest;
+  // A sessão é renovada no banco; o cookie precisa acompanhar a nova validade.
+  setSessionCookie(res, readToken(req) as string, sessionExpiresAt);
+  res.json({ ok: true, data: { user } });
+});
 
-api.get(
-  "/admin/invites",
+api.post(
+  "/auth/forgot",
+  authLimiter,
   wrap(async (req, res) => {
-    await new Promise<void>((resolve) => requireSession(req, res, () => resolve()));
-    if (res.headersSent) return;
-    requireAdmin(req, res, () => undefined);
-    if (res.headersSent) return;
-    const list = await invites.listInvites();
-    res.json({ ok: true, data: { invites: list } });
+    const parsed = z.object({ email: accounts.emailSchema }).safeParse(req.body);
+    if (!parsed.success) {
+      fail(res, 400, "BAD_EMAIL");
+      return;
+    }
+    // Sem await: o tempo de resposta não pode revelar se o e-mail existe.
+    accounts.requestReset(parsed.data.email).catch((error) => {
+      console.error("[jogos] falha ao enviar e-mail de recuperação:", error);
+    });
+    res.json({ ok: true, data: { emailEnabled: mailEnabled() } });
   })
 );
 
 api.post(
-  "/admin/invites",
+  "/auth/reset",
+  authLimiter,
   wrap(async (req, res) => {
-    await new Promise<void>((resolve) => requireSession(req, res, () => resolve()));
-    if (res.headersSent) return;
-    requireAdmin(req, res, () => undefined);
-    if (res.headersSent) return;
     const parsed = z
-      .object({
-        label: z.string().max(40).optional(),
-        maxUses: z.number().int().min(1).max(50).optional(),
-        hours: z.number().min(1).max(720).optional(),
-      })
+      .object({ token: z.string().min(20).max(128), password: accounts.passwordSchema })
       .safeParse(req.body);
     if (!parsed.success) {
-      fail(res, 400, "INVALID_BODY");
+      const badToken = parsed.error.issues.some((issue) => issue.path[0] === "token");
+      fail(res, 400, badToken ? "RESET_INVALID" : "BAD_PASSWORD");
       return;
     }
-    const invite = await invites.createInvite((req as AuthedRequest).user.id, parsed.data);
-    res.json({
-      ok: true,
-      data: { invite, url: config.PUBLIC_ORIGIN + "/convite/" + invite.token },
-    });
+    try {
+      disconnectUser(await accounts.resetPassword(parsed.data.token, parsed.data.password));
+      clearSessionCookie(res);
+      res.json({ ok: true, data: {} });
+    } catch (error) {
+      failKnown(res, error);
+    }
   })
 );
 
-api.post(
-  "/admin/invites/:id/revoke",
-  wrap(async (req, res) => {
-    await new Promise<void>((resolve) => requireSession(req, res, () => resolve()));
-    if (res.headersSent) return;
-    requireAdmin(req, res, () => undefined);
-    if (res.headersSent) return;
-    const revoked = await invites.revokeInvite(req.params.id);
-    if (!revoked) {
-      fail(res, 404, "INVITE_NOT_FOUND");
-      return;
-    }
-    res.json({ ok: true, data: { revoked: true } });
-  })
-);
+api.use("/admin", adminRouter);
 
-api.get(
-  "/admin/users",
-  wrap(async (req, res) => {
-    await new Promise<void>((resolve) => requireSession(req, res, () => resolve()));
-    if (res.headersSent) return;
-    requireAdmin(req, res, () => undefined);
-    if (res.headersSent) return;
-    const users = await prisma.user.findMany({
-      orderBy: { createdAt: "asc" },
-      select: {
-        id: true,
-        displayName: true,
-        role: true,
-        isActive: true,
-        createdAt: true,
-        lastSeenAt: true,
+/** Resumo público de uma sala, para a tela do link de convite. */
+api.get("/rooms/:code", limitByIp(60), (req, res) => {
+  const room = rooms.get(req.params.code.toUpperCase());
+  if (!room) {
+    fail(res, 404, "ROOM_NOT_FOUND");
+    return;
+  }
+  const { code, gameSlug, phase, hostId, players, spectators } = room.snapshot();
+  const host = [...players, ...spectators].find((entry) => entry.userId === hostId);
+  res.json({
+    ok: true,
+    data: {
+      room: {
+        code,
+        gameSlug,
+        phase,
+        hostName: host?.displayName ?? null,
+        players: players.length,
+        seatsMax: room.seatsMax,
+        allowSpectators: room.allowSpectators,
       },
-    });
-    res.json({ ok: true, data: { users } });
-  })
-);
+    },
+  });
+});
+
+function gameFrom(req: Request): GameSlug | undefined {
+  const raw = typeof req.query.game === "string" ? req.query.game : "";
+  return (GAME_SLUGS as readonly string[]).includes(raw) ? (raw as GameSlug) : undefined;
+}
 
 api.get(
   "/ranking",
+  requireSession,
   wrap(async (req, res) => {
-    await new Promise<void>((resolve) => requireSession(req, res, () => resolve()));
-    if (res.headersSent) return;
-    const rawGame = typeof req.query.game === "string" ? req.query.game : "";
-    const game = (GAME_SLUGS as readonly string[]).includes(rawGame) ? (rawGame as GameSlug) : undefined;
-
-    const baseWhere = game
-      ? { match: { status: "FINISHED", gameSlug: game } }
-      : { match: { status: "FINISHED" } };
-    const winsWhere = game
-      ? { match: { status: "FINISHED", gameSlug: game }, isWinner: true }
-      : { match: { status: "FINISHED" }, isWinner: true };
-
-    const [aggregate, wins] = await Promise.all([
-      prisma.matchPlayer.groupBy({
-        by: ["userId"],
-        where: baseWhere,
-        _sum: { finalScore: true },
-        _count: { _all: true },
-      }),
-      prisma.matchPlayer.groupBy({
-        by: ["userId"],
-        where: winsWhere,
-        _count: { _all: true },
-      }),
-    ]);
-
-    const winMap = new Map<string, number>();
-    for (let i = 0; i < wins.length; i += 1) winMap.set(wins[i].userId, wins[i]._count._all);
-
-    const ids = aggregate.map((row) => row.userId);
-    const users = await prisma.user.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, displayName: true, avatarId: true },
-    });
-    const userMap = new Map(users.map((user) => [user.id, user]));
-
-    const ranking = aggregate
-      .map((row) => {
-        const user = userMap.get(row.userId);
-        return {
-          userId: row.userId,
-          name: user ? user.displayName : "Jogador",
-          avatarId: user ? user.avatarId : "pawn-01",
-          matches: row._count._all,
-          wins: winMap.get(row.userId) ?? 0,
-          points: row._sum.finalScore ?? 0,
-        };
-      })
-      .sort((a, b) => b.wins - a.wins || b.points - a.points)
-      .slice(0, 50);
-
+    const ranking = (await computeRanking(gameFrom(req))).slice(0, 50);
     res.json({ ok: true, data: { ranking } });
+  })
+);
+
+api.use("/me", requireSession);
+
+api.get(
+  "/me/account",
+  wrap(async (req, res) => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: (req as AuthedRequest).user.id } });
+    res.json({
+      ok: true,
+      data: {
+        account: {
+          email: user.email,
+          hasPassword: user.passwordHash !== null,
+          isMaster: accounts.isMasterAccount(user),
+        },
+      },
+    });
+  })
+);
+
+api.post(
+  "/me/profile",
+  wrap(async (req, res) => {
+    const parsed = z.object({ displayName: accounts.displayNameSchema }).safeParse(req.body);
+    if (!parsed.success) {
+      fail(res, 400, "BAD_NAME");
+      return;
+    }
+    try {
+      const user = await accounts.rename((req as AuthedRequest).user.id, parsed.data.displayName);
+      const io = getIo();
+      if (io) await rooms.renameUser(io, user.id, user.displayName);
+      res.json({ ok: true, data: { user: publicUser(user) } });
+    } catch (error) {
+      failKnown(res, error);
+    }
+  })
+);
+
+api.post(
+  "/me/credentials",
+  authLimiter,
+  wrap(async (req, res) => {
+    const parsed = z
+      .object({
+        current: z.string().min(1).max(128),
+        email: accounts.emailSchema.optional(),
+        password: accounts.passwordSchema.optional(),
+      })
+      .refine((body) => body.email !== undefined || body.password !== undefined)
+      .safeParse(req.body);
+    if (!parsed.success) {
+      const field = parsed.error.issues[0]?.path[0];
+      fail(res, 400, field === "email" ? "BAD_EMAIL" : field === "password" ? "BAD_PASSWORD" : "INVALID_BODY");
+      return;
+    }
+    const { user, sessionId } = req as AuthedRequest;
+    const key = "current:" + user.id;
+    if (failedLogins.blocked(key)) {
+      fail(res, 429, "RATE_LIMITED");
+      return;
+    }
+    try {
+      const updated = await accounts.updateCredentials(user.id, parsed.data);
+      failedLogins.clear(key);
+      if (parsed.data.password) disconnectSessions(await auth.revokeUserSessions(user.id, sessionId));
+      res.json({ ok: true, data: { email: updated.email, hasPassword: updated.passwordHash !== null } });
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "BAD_CREDENTIALS") failedLogins.add(key);
+      failKnown(res, error);
+    }
+  })
+);
+
+api.get(
+  "/me/ranking",
+  wrap(async (req, res) => {
+    const ranking = await computeRanking(gameFrom(req));
+    const index = ranking.findIndex((row) => row.userId === (req as AuthedRequest).user.id);
+    const mine = index < 0 ? null : { ...ranking[index], position: index + 1, total: ranking.length };
+    res.json({ ok: true, data: { mine } });
   })
 );
 
 api.get(
   "/me/history",
   wrap(async (req, res) => {
-    await new Promise<void>((resolve) => requireSession(req, res, () => resolve()));
-    if (res.headersSent) return;
     const history = await prisma.matchPlayer.findMany({
       where: { userId: (req as AuthedRequest).user.id, match: { status: "FINISHED" } },
       orderBy: { match: { endedAt: "desc" } },
@@ -346,8 +337,6 @@ api.get(
 api.get(
   "/me/achievements",
   wrap(async (req, res) => {
-    await new Promise<void>((resolve) => requireSession(req, res, () => resolve()));
-    if (res.headersSent) return;
     const achievements = await prisma.userAchievement.findMany({
       where: { userId: (req as AuthedRequest).user.id },
       include: { achievement: true },
