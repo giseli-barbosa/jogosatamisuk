@@ -58,7 +58,7 @@ export default function HomePage() {
     return (
       <main className="table-felt grid min-h-dvh place-items-center p-6">
         <div className="card-wood w-full max-w-md p-8 text-center">
-          <p className="font-display text-2xl font-bold text-felt-700">Jogos Atamis</p>
+          <p className="font-display text-2xl font-bold text-felt-700">Jogos entre amigos</p>
           <p className="mt-3 text-sm text-felt-500">Verificando sua sessão…</p>
         </div>
       </main>
@@ -72,7 +72,7 @@ export default function HomePage() {
           Mesa privada
         </p>
         <h1 className="mt-2 text-center font-display text-4xl font-bold text-felt-700">
-          Jogos Atamis
+          Jogos entre amigos
         </h1>
         <p className="mt-3 text-center text-sm text-felt-500">
           Forca, Stop e Memória em tempo real, só para quem foi convidado.
