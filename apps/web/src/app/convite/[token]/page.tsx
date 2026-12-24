@@ -4,23 +4,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useEffect, useState, type FormEvent } from "react";
-import { ApiError, getMe, redeemInvite } from "@/lib/api";
+import { getMe, redeemInvite } from "@/lib/api";
+import { errorText } from "@/lib/messages";
 import { closeSocket } from "@/lib/socket";
 
 const AVATARS = ["pawn-01", "pawn-02", "pawn-03", "pawn-04", "pawn-05", "pawn-06"];
-
-function messageFor(err: unknown): string {
-  if (err instanceof ApiError) {
-    if (err.code === "INVITE_INVALID") return "Convite inválido, expirado ou esgotado.";
-    if (err.code === "NAME_TAKEN") return "Este nome já está em uso. Escolha outro.";
-    if (err.code === "BAD_NAME") return "O nome deve ter de 2 a 24 caracteres.";
-    if (err.code === "BAD_PIN") return "O PIN deve ter de 4 a 12 caracteres.";
-    if (err.code === "RATE_LIMITED") return "Muitas tentativas. Aguarde um momento.";
-    if (err.code === "NETWORK") return "Sem conexão com o servidor. Tente novamente.";
-    return err.message || "Não foi possível usar o convite.";
-  }
-  return "Erro inesperado. Tente novamente.";
-}
 
 export default function ConvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = use(params);
@@ -56,7 +44,7 @@ export default function ConvitePage({ params }: { params: Promise<{ token: strin
       router.replace("/salao");
       router.refresh();
     } catch (err) {
-      setError(messageFor(err));
+      setError(errorText(err));
       setPending(false);
     }
   }
@@ -70,7 +58,7 @@ export default function ConvitePage({ params }: { params: Promise<{ token: strin
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold text-felt-700">Entrar na mesa</h1>
           <p className="mt-1 text-xs text-felt-500">
-            Escolha um nome e um PIN. Eles serão a sua identidade na sala.
+            Escolha um nome e um PIN. Depois, no Perfil, dá para acrescentar e-mail e senha.
           </p>
         </div>
 
@@ -151,9 +139,13 @@ export default function ConvitePage({ params }: { params: Promise<{ token: strin
         </button>
 
         <p className="text-center text-xs text-felt-500">
-          Já tem conta?{" "}
+          Prefere usar e-mail e senha?{" "}
+          <Link href="/cadastro" className="underline hover:text-felt-700">
+            Criar conta
+          </Link>{" "}
+          ou{" "}
           <Link href="/login" className="underline hover:text-felt-700">
-            Entrar
+            entrar
           </Link>
         </p>
       </form>
