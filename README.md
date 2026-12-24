@@ -75,16 +75,17 @@ Avaliação e próximos passos: [docs/AVALIACAO.md](docs/AVALIACAO.md).
 
 ## Contas, convites e painel
 
-- **Conta:** nome, e-mail e senha em `/cadastro`. Entra-se com e-mail ou nome.
-- **Nome e PIN** (convite de acesso) continuam valendo. No Perfil, a pessoa
+- **Conta:** nome, e-mail e senha em `/cadastro` ou por convite de acesso. É preciso
+  confirmar o e-mail para entrar. Entra-se com e-mail ou nome.
+- **Nome e PIN** de contas antigas continuam valendo. No Perfil, a pessoa
   acrescenta e-mail e senha e mantém o histórico; a senha substitui o PIN.
 - **Convite para a sala:** `/entrar/CODIGO`, ou `/entrar/CODIGO?assistir=1` para
   só assistir. Quem não tem conta entra ou se cadastra e volta para a sala.
 - **Painel** (`/admin`): contas com papel de administrador. `ADMIN_NAME` com
   `ADMIN_PIN` entra sempre, e essa conta não pode ser rebaixada nem desativada.
-- **Esqueci a senha:** precisa de `SMTP_HOST` e `MAIL_FROM` no `.env` (em geral
-  também `SMTP_USER` e `SMTP_PASS`). Sem isso, o administrador gera um link de
-  uso único no painel. Em desenvolvimento, o link aparece no log do servidor.
+- **E-mails** (confirmação e nova senha): configuração e regras em
+  [docs/EMAIL.md](docs/EMAIL.md). Em desenvolvimento, os links aparecem no log do servidor.
+- **Próximos passos do painel:** [docs/PROPOSTA-ADMIN.md](docs/PROPOSTA-ADMIN.md).
 
 ## Docker
 
