@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { ADMIN, once, startServer } from "./helpers";
 
 let app: Awaited<ReturnType<typeof startServer>>;
-before(async () => { app = await startServer(); });
+// O teto diário tem teste próprio (limites.test.ts); aqui ele só atrapalharia a soma dos casos.
+before(async () => { app = await startServer({ MAIL_DAILY_LIMIT: "1000" }); });
 after(() => app.stop());
 
 const login = (identifier: string, password: string) => app.post("/auth/login", { identifier, password });
@@ -369,4 +370,26 @@ test("conta nunca confirmada libera o nome quando o link vence; conta que já en
   await expire(used.id);
   const reply = await app.post("/auth/register", { ...body, displayName: "Antiga", email: "nova@example.com" });
   assert.equal(reply.body.error.code, "NAME_TAKEN");
+});
+
+test("o link de troca de e-mail vence e só vale uma vez", async (t) => {
+  const link = catchLinks(t);
+  const { cookie, id, email, password } = await app.account("Vera");
+  await link("/confirmar-email"); // o do cadastro
+  const change = async (to: string) => {
+    await app.post("/me/credentials", { current: password, email: to }, cookie);
+    return tokenOf(await link("/confirmar-email"));
+  };
+  const confirm = (token: string) => app.post("/auth/confirm-email", { token, password });
+  const emailNow = async () => (await app.prisma.user.findUniqueOrThrow({ where: { id } })).email;
+
+  const expired = await change("vera2@example.com");
+  await app.prisma.emailVerification.updateMany({ where: { userId: id }, data: { expiresAt: new Date(0) } });
+  assert.equal((await confirm(expired)).body.error.code, "CONFIRM_INVALID");
+  assert.equal(await emailNow(), email);
+
+  const good = await change("vera3@example.com");
+  assert.equal((await confirm(good)).status, 200);
+  assert.equal((await confirm(good)).body.error.code, "CONFIRM_INVALID");
+  assert.equal(await emailNow(), "vera3@example.com");
 });

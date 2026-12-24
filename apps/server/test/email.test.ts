@@ -22,7 +22,7 @@ globalThis.fetch = async (input, init) => {
 };
 
 let app: Awaited<ReturnType<typeof startServer>>;
-before(async () => { app = await startServer({ RESEND_API_KEY: "re_teste" }); });
+before(async () => { app = await startServer({ RESEND_API_KEY: "re_teste", MAIL_DAILY_LIMIT: "1000" }); });
 afterEach(() => { sent = []; answer = accept; });
 after(async () => {
   await app.stop();
