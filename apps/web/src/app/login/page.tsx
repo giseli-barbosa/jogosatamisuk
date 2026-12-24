@@ -78,7 +78,7 @@ export default function LoginPage() {
       <form onSubmit={handleSubmit} className="card-wood w-full max-w-sm space-y-4 p-6">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.25em] text-brass-500">
-            Jogos Atamis
+            Jogos entre amigos
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold text-felt-700">Sentar à mesa</h1>
           <p className="mt-1 text-xs text-felt-500">

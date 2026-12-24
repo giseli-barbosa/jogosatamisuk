@@ -5,8 +5,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Jogos Atamis",
-    template: "%s · Jogos Atamis",
+    default: "Jogos entre amigos",
+    template: "%s · Jogos entre amigos",
   },
   description:
     "Mesa privada de jogos para amigos e família — Forca, Stop e Memória em tempo real.",
