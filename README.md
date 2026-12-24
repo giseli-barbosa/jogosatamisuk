@@ -76,7 +76,7 @@ Avaliação e próximos passos: [docs/AVALIACAO.md](docs/AVALIACAO.md).
 ## Contas, convites e painel
 
 - **Conta:** nome, e-mail e senha em `/cadastro` ou por convite de acesso. É preciso
-  confirmar o e-mail para entrar. Entra-se com e-mail ou nome.
+  confirmar o e-mail para entrar (o link pede a senha). Entra-se com e-mail ou nome.
 - **Nome e PIN** de contas antigas continuam valendo. No Perfil, a pessoa
   acrescenta e-mail e senha e mantém o histórico; a senha substitui o PIN.
 - **Convite para a sala:** `/entrar/CODIGO`, ou `/entrar/CODIGO?assistir=1` para
@@ -95,6 +95,8 @@ docker compose logs -f
 ```
 
 Backup da base de dados: `npm run backup` (`scripts/backup-db.sh`).
+
+Antes de atualizar o servidor, e para voltar atrás: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Estado e próximos passos
 
