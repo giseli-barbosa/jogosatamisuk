@@ -75,6 +75,7 @@ export class Room {
   version = 0;
   seats = new Map<string, Seat>();
   spectators = new Map<string, SpectatorEntry>();
+  readonly createdAt = Date.now();
   lastEmptyAt = Date.now();
   themeId: RoomThemeId;
   settings: RoomSettings;

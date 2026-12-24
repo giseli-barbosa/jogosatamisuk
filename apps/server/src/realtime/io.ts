@@ -4,6 +4,7 @@ import type { Server as HttpServer } from "node:http";
 import { C2S, S2C, timeSyncSchema, type PublicUser } from "@jogos/shared";
 import { sessionByToken } from "../services/auth.service";
 import { config } from "../config";
+import { sessionChannel, setIo, userChannel } from "./hub";
 import { rooms } from "./rooms/RoomManager";
 import { registerRoomHandlers } from "./handlers/room.handlers";
 import { registerLobbyHandlers } from "./handlers/lobby.handlers";
@@ -54,10 +55,12 @@ export function attachRealtime(httpServer: HttpServer): Server {
       role: session.user.role === "ADMIN" ? "ADMIN" : "PLAYER",
     };
     socket.data.user = user;
+    socket.data.sessionId = session.id;
     next();
   });
 
   io.on("connection", (socket) => {
+    void socket.join([userChannel(socket.data.user.id), sessionChannel(socket.data.sessionId)]);
     registerRoomHandlers(io, socket);
     registerLobbyHandlers(io, socket);
     registerReactionHandlers(io, socket);
@@ -79,6 +82,7 @@ export function attachRealtime(httpServer: HttpServer): Server {
     });
   });
 
+  setIo(io);
   rooms.startGc(io);
   startRateLimitSweep(() => Array.from(io.sockets.sockets.keys()));
 
