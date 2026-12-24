@@ -1,0 +1,16 @@
+# infra/cloudflared/config.yml
+tunnel: SEU_TUNNEL_ID
+credentials-file: /etc/cloudflared/SEU_TUNNEL_ID.json
+
+ingress:
+  - hostname: jogos.atamis.uk
+    path: ^/socket.io/.*
+    service: http://127.0.0.1:3006
+
+  - hostname: jogos.atamis.uk
+    service: http://127.0.0.1:3005
+
+  - hostname: backgammon.atamis.uk
+    service: http://127.0.0.1:8080
+
+  - service: http_status:404

@@ -1,0 +1,74 @@
+// packages/shared/src/games.ts
+export const GAME_SLUGS = ["forca", "stop", "memoria"] as const;
+
+export type GameSlug = (typeof GAME_SLUGS)[number];
+
+export interface GameMeta {
+  name: string;
+  minPlayers: number;
+  maxPlayers: number;
+  defaults: Record<string, unknown>;
+}
+
+export const STOP_DEFAULT_CATEGORIES: string[] = [
+  "Nome",
+  "Cidade",
+  "Animal",
+  "Fruta",
+  "Cor",
+  "Objeto",
+  "Profissão",
+  "Comida",
+];
+
+export const GAME_META: Record<GameSlug, GameMeta> = {
+  forca: {
+    name: "Forca",
+    minPlayers: 2,
+    maxPlayers: 8,
+    defaults: {
+      rounds: 3,
+      maxErrors: 6,
+      difficulty: "MEDIA",
+      turnSeconds: 45,
+    },
+  },
+  stop: {
+    name: "Stop / Adedonha",
+    minPlayers: 2,
+    maxPlayers: 8,
+    defaults: {
+      rounds: 5,
+      roundSeconds: 90,
+      reviewSeconds: 30,
+      categories: STOP_DEFAULT_CATEGORIES,
+    },
+  },
+  memoria: {
+    name: "Jogo da Memória",
+    minPlayers: 1,
+    maxPlayers: 6,
+    defaults: {
+      rounds: 1,
+      pairs: 12,
+      turnSeconds: 30,
+    },
+  },
+};
+
+export function isGameSlug(value: unknown): value is GameSlug {
+  return typeof value === "string" && (GAME_SLUGS as readonly string[]).includes(value);
+}
+
+export const DEFAULT_ROOM_SETTINGS = {
+  allowSpectators: true,
+  seatsMax: 6,
+};
+
+export const REACTION_IDS = ["clap", "laugh", "fire", "heart", "shock", "gg", "think", "boo"] as const;
+
+export type ReactionId = (typeof REACTION_IDS)[number];
+
+export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export const ROOM_CODE_LENGTH = 6;

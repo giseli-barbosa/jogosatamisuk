@@ -1,0 +1,114 @@
+// apps/web/src/app/globals.css
+@import "tailwindcss";
+
+@theme {
+  --color-felt-900: #0f241b;
+  --color-felt-700: #1b3a2f;
+  --color-felt-500: #2e5c46;
+  --color-wood-700: #5b3a21;
+  --color-brass-500: #d99a3a;
+  --color-brass-300: #e0b25a;
+  --color-ivory-50: #faf7ef;
+  --color-ivory-100: #f3eddd;
+  --color-ink: #20302a;
+  --color-paper: #f3eddd;
+  --color-muted: #9db4a6;
+  --color-glow: #e0b25a;
+  --color-accent: #e0b25a;
+  --color-card-a: #24503c;
+  --color-card-b: #173a2b;
+  --font-display: Georgia, "Times New Roman", serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-sans);
+  color: var(--color-paper);
+  background-color: var(--color-felt-900);
+  background-image:
+    radial-gradient(1100px 620px at 18% -8%, var(--color-felt-500) 0%, transparent 60%),
+    radial-gradient(
+        900px 560px at 92% 12%,
+        color-mix(in srgb, var(--color-brass-500) 16%, transparent) 0%,
+        transparent 55%
+      ),
+    radial-gradient(1200px 800px at 50% 115%, var(--color-felt-700) 0%, var(--color-felt-900) 70%);
+  background-attachment: fixed;
+  min-height: 100dvh;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-brass-500) 55%, transparent);
+  color: var(--color-felt-900);
+}
+
+::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+::-webkit-scrollbar-track {
+  background: color-mix(in srgb, var(--color-felt-900) 80%, black);
+}
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(var(--color-brass-500), var(--color-wood-700));
+  border-radius: 8px;
+  border: 2px solid var(--color-felt-900);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-brass-300);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-brass-500) var(--color-felt-900);
+}
+
+.table-felt {
+  background-image: radial-gradient(
+    120% 90% at 50% 30%,
+    var(--color-felt-500) 0%,
+    var(--color-felt-700) 58%,
+    var(--color-felt-900) 100%
+  );
+}
+
+.card-wood {
+  @apply rounded-2xl border bg-ivory-50 text-ink shadow-lg;
+  border-color: color-mix(in srgb, var(--color-wood-700) 60%, transparent);
+}
+
+.btn-felt {
+  @apply inline-flex items-center justify-center rounded-xl bg-felt-700 px-4 py-2.5 text-sm font-semibold text-ivory-50 transition;
+}
+.btn-felt:hover:not(:disabled) {
+  @apply bg-felt-500;
+}
+.btn-felt:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.btn-felt:disabled {
+  @apply cursor-not-allowed opacity-50;
+}
+
+.input-wood {
+  @apply w-full rounded-xl bg-white px-3 py-2 text-ink outline-none;
+  border: 1px solid color-mix(in srgb, var(--color-wood-700) 40%, transparent);
+}
+.input-wood:focus {
+  border-color: var(--color-brass-500);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brass-500) 30%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
