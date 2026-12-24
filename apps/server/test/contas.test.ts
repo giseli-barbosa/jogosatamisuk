@@ -15,7 +15,7 @@ async function legacyPlayer(displayName: string, pin: string) {
   return app.post("/auth/login", { displayName, pin });
 }
 
-/** Sem SMTP, o link sai no console. Devolve uma função que espera o próximo link com o trecho dado. */
+/** Sem envio configurado, o link sai no console. Devolve uma função que espera o próximo link com o trecho dado. */
 function catchLinks(t: TestContext) {
   const lines: string[] = [];
   t.mock.method(console, "log", (line: string) => lines.push(line));

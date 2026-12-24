@@ -1,6 +1,5 @@
 // Contas: cadastro, login, perfil e recuperação de senha.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
 import type { Prisma, User } from "@prisma/client";
 import { prisma } from "../db/client";
@@ -18,8 +17,6 @@ import {
 const MINUTE_MS = 60_000;
 const MAX_EMAILS_PER_HOUR = 3;
 const VERIFICATION_HOURS = 24;
-// Menor que o limite de 15 s da web, para o cadastro responder mesmo com o SMTP lento.
-const SEND_TIMEOUT_MS = 10_000;
 export const ADMIN_RESET_MINUTES = 24 * 60;
 
 export const emailSchema = z.string().trim().toLowerCase().max(254).email();
@@ -102,7 +99,7 @@ export async function authenticate(identifier: string, secret: string): Promise<
 }
 
 /**
- * Confirmar o e-mail é obrigatório sempre que dá para entregar o link. Em produção sem SMTP
+ * Confirmar o e-mail é obrigatório sempre que dá para entregar o link. Em produção sem envio
  * ninguém conseguiria entrar, então o cadastro segue direto e o painel avisa o administrador.
  */
 export function verificationRequired(): boolean {
@@ -127,12 +124,12 @@ export async function sendVerification(
   const query = next ? "?next=" + encodeURIComponent(next) : "";
   const url = config.PUBLIC_ORIGIN + "/confirmar-email" + query + "#" + token;
   if (!mailEnabled()) {
-    if (!config.isProd) console.log("[jogos] (dev, sem SMTP) link para confirmar o e-mail: " + url);
+    if (!config.isProd) console.log("[jogos] (dev, sem envio) link para confirmar o e-mail: " + url);
     return !config.isProd;
   }
   try {
-    const sending = sendEmailVerification(email, user.displayName, url, VERIFICATION_HOURS).then(() => true);
-    return await Promise.race([sending, setTimeout(SEND_TIMEOUT_MS, false, { ref: false })]);
+    await sendEmailVerification(email, user.displayName, url, VERIFICATION_HOURS);
+    return true;
   } catch (error) {
     console.error("[jogos] falha ao enviar e-mail de confirmação:", error);
     return false;
@@ -294,7 +291,7 @@ export async function requestReset(email: string): Promise<void> {
   if (mailEnabled()) {
     await sendPasswordReset(email, user.displayName, url, config.PASSWORD_RESET_MINUTES);
   } else {
-    console.log("[jogos] (dev, sem SMTP) link para redefinir a senha: " + url);
+    console.log("[jogos] (dev, sem envio) link para redefinir a senha: " + url);
   }
 }
 

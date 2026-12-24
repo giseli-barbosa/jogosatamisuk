@@ -42,7 +42,8 @@ export default function AdminClient() {
 
       {data && !data.emailEnabled && (
         <p role="status" className={errorClass}>
-          O envio de e-mails está desligado: contas novas entram sem confirmar o e-mail. Configure o SMTP no servidor.
+          O envio de e-mails está desligado: contas novas entram sem confirmar o e-mail. Configure a chave do
+          Resend no servidor.
         </p>
       )}
 

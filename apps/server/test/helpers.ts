@@ -29,7 +29,7 @@ export async function startServer(env: Record<string, string> = {}) {
     ADMIN_NAME: ADMIN.name,
     ADMIN_PIN: ADMIN.pin,
     TOKEN_TTL_DAYS: "30",
-    SMTP_HOST: "",
+    RESEND_API_KEY: "",
     MAIL_FROM: "",
     ...env,
   });

@@ -1,27 +1,58 @@
-// Envio de e-mails por SMTP. Modelos e fluxo adaptados do Gamão dos Mestres (src/server/email.ts).
-import nodemailer, { type Transporter } from "nodemailer";
+// Envio de e-mails pela API do Resend. Modelos e fluxo adaptados do Gamão dos Mestres (src/server/email.ts).
+import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { config } from "../config";
 
-let transporter: Transporter | null = null;
+const RESEND_URL = "https://api.resend.com/emails";
+// Duas tentativas cabem nos 15 s que a web espera, então o cadastro sempre responde.
+const ATTEMPT_TIMEOUT_MS = 5_000;
+const RETRY_DELAY_MS = 1_000;
 
-function getTransporter(): Transporter {
-  if (!transporter) {
-    transporter = nodemailer.createTransport({
-      host: config.SMTP_HOST,
-      port: config.SMTP_PORT,
-      secure: config.SMTP_PORT === 465,
-      requireTLS: config.isProd && config.SMTP_PORT !== 465,
-      auth: config.SMTP_USER ? { user: config.SMTP_USER, pass: config.SMTP_PASS } : undefined,
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 15_000,
+interface Attempt {
+  ok: boolean;
+  retry: boolean;
+  reason: string;
+}
+
+async function post(body: string, idempotencyKey: string): Promise<Attempt> {
+  try {
+    const res = await fetch(RESEND_URL, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + config.RESEND_API_KEY,
+        "content-type": "application/json",
+        "user-agent": "jogos-server",
+        "idempotency-key": idempotencyKey,
+      },
+      body,
+      signal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS),
     });
+    if (res.ok) return { ok: true, retry: false, reason: "" };
+    const error = (await res.json().catch(() => ({}))) as { name?: string; message?: string };
+    return {
+      ok: false,
+      retry: res.status >= 500 || error.name === "rate_limit_exceeded",
+      reason: [res.status, error.name, error.message].filter(Boolean).join(" "),
+    };
+  } catch (error) {
+    return { ok: false, retry: true, reason: error instanceof Error ? error.message : String(error) };
   }
-  return transporter;
+}
+
+/** Tenta de novo uma vez em falha passageira. A chave de idempotência impede o envio em dobro. */
+async function deliver(payload: object): Promise<void> {
+  const body = JSON.stringify(payload);
+  const key = randomUUID();
+  let attempt = await post(body, key);
+  if (attempt.retry) {
+    await setTimeout(RETRY_DELAY_MS);
+    attempt = await post(body, key);
+  }
+  if (!attempt.ok) throw new Error("Resend recusou o envio: " + attempt.reason);
 }
 
 export function mailEnabled(): boolean {
-  return Boolean(config.SMTP_HOST && config.MAIL_FROM);
+  return Boolean(config.RESEND_API_KEY);
 }
 
 function escapeHtml(text: string): string {
@@ -77,9 +108,9 @@ function plain({ paragraphs, button, footer }: Message): string {
 }
 
 async function send(to: string, message: Message): Promise<void> {
-  await getTransporter().sendMail({
+  await deliver({
     from: config.MAIL_FROM,
-    to,
+    to: [to],
     subject: message.subject + " — Jogos entre amigos",
     text: plain(message),
     html: html(message),
