@@ -33,6 +33,9 @@ export interface StopState {
   finished: boolean;
 }
 
+// Janela para receber o último rascunho de quem digitava quando a revisão começou.
+export const STOP_FLUSH_GRACE_MS = 1500;
+
 const LETTERS = "ABCDEFGHILMNOPRSTUV";
 
 function clamp(value: number, min: number, max: number): number {
@@ -207,8 +210,10 @@ class StopPlugin implements GamePlugin<StopState> {
     if (!state.players.includes(byUserId)) return { state, error: "NOT_SEATED" };
 
     if (action.type === "submitAnswers") {
-      if (state.phase !== "ANSWERING") return { state, error: "INVALID_ACTION" };
-      if (now > state.deadlineAt) return { state, error: "ROUND_EXPIRED" };
+      const reviewStartedAt = state.reviewDeadlineAt - state.reviewSeconds * 1000;
+      const lateFlush = state.phase === "REVIEW" && now - reviewStartedAt <= STOP_FLUSH_GRACE_MS;
+      if (state.phase !== "ANSWERING" && !lateFlush) return { state, error: "INVALID_ACTION" };
+      if (!lateFlush && now > state.deadlineAt) return { state, error: "ROUND_EXPIRED" };
       if (state.locked.includes(byUserId)) return { state, error: "INVALID_ACTION" };
       const incoming = action.answers;
       if (typeof incoming !== "object" || incoming === null) return { state, error: "INVALID_ACTION" };
@@ -222,7 +227,7 @@ class StopPlugin implements GamePlugin<StopState> {
       }
       state.answers[byUserId] = mine;
       if (!state.submitted.includes(byUserId)) state.submitted.push(byUserId);
-      if (action.lock === true) {
+      if (action.lock === true && !lateFlush) {
         state.locked.push(byUserId);
         if (state.locked.length >= state.players.length) this.startReview(state, now, null);
       }

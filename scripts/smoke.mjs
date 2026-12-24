@@ -123,7 +123,7 @@ async function main() {
 
   const redeem = await postJson("/api/auth/redeem", {
     token: inviteToken,
-    displayName: "Bruno",
+    displayName: "Bruno" + String(Date.now() % 1000000),
     pin: "1234",
     avatarId: "pawn-02",
   });
@@ -158,9 +158,10 @@ async function main() {
   assert(readyBruno.ok === true, "ready do Bruno falhou");
   console.log("[smoke] PASS prontidão");
 
+  const themeSeen = waitForEvent(brunoSocket, "theme:changed", (data) => data.themeId === "neon");
   const themeAck = await emitWithAck(adminSocket, "lobby:theme", { themeId: "neon" });
   assert(themeAck.ok === true, "lobby:theme falhou");
-  const themeEvent = await waitForEvent(brunoSocket, "theme:changed", (data) => data.themeId === "neon");
+  const themeEvent = await themeSeen;
   assert(themeEvent.themeId === "neon", "theme:changed não recebido");
   console.log("[smoke] PASS tema por sala");
 
@@ -178,9 +179,15 @@ async function main() {
   assert(sitAck.ok === true, "room:sit falhou");
   console.log("[smoke] PASS sentar novamente");
 
+  // Quem volta a sentar entra como "não pronto". A pausa evita o limite de ações por segundo.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const readyAgain = await emitWithAck(brunoSocket, "lobby:ready", { ready: true });
+  assert(readyAgain.ok === true, "ready após sentar falhou");
+
+  const gameStarted = waitForEvent(brunoSocket, "game:started");
   const startAck = await emitWithAck(adminSocket, "game:start", {});
   assert(startAck.ok === true && typeof startAck.data.matchId === "string", "game:start falhou");
-  await waitForEvent(brunoSocket, "game:started");
+  await gameStarted;
   console.log("[smoke] PASS iniciar partida");
 
   const endAck = await emitWithAck(adminSocket, "match:end", {});

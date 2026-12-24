@@ -66,6 +66,18 @@ export function StopBoard({ state, me, send, players }: StopBoardProps) {
     };
   }, [draft, phase, canPlay, lockedMe, finished, send]);
 
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const previousPhase = useRef(phase);
+
+  // Quando a revisão começa (STOP ou fim do tempo), envia o que ainda não foi salvo.
+  useEffect(() => {
+    const was = previousPhase.current;
+    previousPhase.current = phase;
+    if (was !== "ANSWERING" || phase !== "REVIEW" || !canPlay || lockedMe) return;
+    void send({ type: "submitAnswers", answers: draftRef.current });
+  }, [phase, canPlay, lockedMe, send]);
+
   useEffect(() => {
     if (!notice) return;
     const id = window.setTimeout(() => setNotice(""), 2600);

@@ -363,9 +363,12 @@ class MatchService {
         });
         for (let i = 0; i < standings.length; i += 1) {
           const row = standings[i];
-          await tx.matchPlayer.update({
+          // upsert: quem sentou com a partida em andamento ainda não tem registro.
+          const data = { finalScore: row.score, placement: row.placement, isWinner: row.isWinner };
+          await tx.matchPlayer.upsert({
             where: { matchId_userId: { matchId, userId: row.userId } },
-            data: { finalScore: row.score, placement: row.placement, isWinner: row.isWinner },
+            update: data,
+            create: { matchId, userId: row.userId, ...data },
           });
         }
       });
