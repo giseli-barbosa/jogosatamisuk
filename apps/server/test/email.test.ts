@@ -89,6 +89,34 @@ test("recusa definitiva não é repetida; a conta fica criada, a resposta avisa 
   assert.doesNotMatch(logged, /re_teste/);
 });
 
+const pause = () => new Promise((resolve) => setTimeout(resolve, 500));
+const count = (to: string, subject: RegExp) =>
+  sent.filter(({ mail }) => mail.to.includes(to) && subject.test(mail.subject)).length;
+
+test("pedidos simultâneos não furam o limite de 3 por hora", async () => {
+  const email = "alvo@example.com";
+  await signUp("Alvo", email);
+  const rosa = await app.account("Rosa");
+  await Promise.all(Array.from({ length: 8 }, () => app.post("/auth/resend-confirmation", { email })));
+  await Promise.all(Array.from({ length: 8 }, () => app.post("/auth/forgot", { email: rosa.email })));
+  await pause();
+  assert.equal(count(email, /Confirme/), 3, "o do cadastro e mais dois");
+  assert.equal(count(rosa.email, /Redefinir/), 3);
+});
+
+test("envio recusado pelo Resend não gasta a cota da conta", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  answer = () => Response.json({ name: "daily_quota_exceeded" }, { status: 429 });
+  const email = "nico@example.com";
+  await signUp("Nico", email);
+  for (let i = 0; i < 3; i += 1) await app.post("/auth/resend-confirmation", { email });
+  await pause();
+  sent = [];
+  answer = accept;
+  await app.post("/auth/resend-confirmation", { email });
+  await received(email, /Confirme/);
+});
+
 test("o painel sabe que o envio está ligado", async () => {
   assert.equal((await app.get("/admin/overview", await app.admin())).body.data.emailEnabled, true);
 });

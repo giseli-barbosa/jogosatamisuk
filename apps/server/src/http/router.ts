@@ -19,6 +19,7 @@ import {
   failKnown,
   failedLogins,
   limitByIp,
+  mailByIp,
   publicUser,
   readToken,
   requireSession,
@@ -71,6 +72,7 @@ function sendNewAccount(res: Response, result: Awaited<ReturnType<typeof account
 api.post(
   "/auth/register",
   authLimiter,
+  mailByIp,
   wrap(async (req, res) => {
     const parsed = accountSchema.extend({ next: accounts.nextSchema }).safeParse(req.body);
     if (!parsed.success) return failField(res, parsed.error);
@@ -85,6 +87,7 @@ api.post(
 api.post(
   "/auth/redeem",
   authLimiter,
+  mailByIp,
   wrap(async (req, res) => {
     const parsed = accountSchema.extend({ token: z.string().min(10).max(128) }).safeParse(req.body);
     if (!parsed.success) return failField(res, parsed.error);
@@ -115,6 +118,7 @@ api.post(
 api.post(
   "/auth/resend-confirmation",
   authLimiter,
+  mailByIp,
   wrap(async (req, res) => {
     const parsed = z.object({ email: accounts.emailSchema, next: accounts.nextSchema }).safeParse(req.body);
     if (!parsed.success) return failField(res, parsed.error);
@@ -188,6 +192,7 @@ api.get("/auth/me", requireSession, (req, res) => {
 api.post(
   "/auth/forgot",
   authLimiter,
+  mailByIp,
   wrap(async (req, res) => {
     const parsed = z.object({ email: accounts.emailSchema }).safeParse(req.body);
     if (!parsed.success) {
@@ -307,6 +312,8 @@ api.post(
 api.post(
   "/me/credentials",
   authLimiter,
+  // Só a troca de e-mail gera mensagem para um endereço novo.
+  (req, res, next) => (req.body?.email ? mailByIp(req, res, next) : next()),
   wrap(async (req, res) => {
     const parsed = z
       .object({

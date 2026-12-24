@@ -159,7 +159,7 @@ export function sendPasswordChanged(to: string): Promise<void> {
 }
 
 /** Para avisos que não podem atrasar nem derrubar a ação principal. */
-export function sendInBackground(sending: () => Promise<void>): void {
+export function sendInBackground(sending: () => Promise<unknown>): void {
   if (!mailEnabled()) return;
   sending().catch((error) => console.error("[jogos] falha ao enviar e-mail:", error));
 }

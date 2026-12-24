@@ -13,9 +13,9 @@ import {
   sendPasswordReset,
   sendWelcome,
 } from "./mail.service";
+import { accountMailLimitReached, withMailSlot } from "./mail-limit";
 
 const MINUTE_MS = 60_000;
-const MAX_EMAILS_PER_HOUR = 3;
 const VERIFICATION_HOURS = 24;
 export const ADMIN_RESET_MINUTES = 24 * 60;
 
@@ -112,41 +112,34 @@ export async function sendVerification(
   email: string,
   next?: string
 ): Promise<boolean> {
-  const token = randomBytes(32).toString("base64url");
-  await prisma.emailVerification.create({
-    data: {
-      userId: user.id,
-      email,
-      tokenHash: sha256(token).toString("hex"),
-      expiresAt: new Date(Date.now() + VERIFICATION_HOURS * 60 * MINUTE_MS),
-    },
-  });
-  const query = next ? "?next=" + encodeURIComponent(next) : "";
-  const url = config.PUBLIC_ORIGIN + "/confirmar-email" + query + "#" + token;
-  if (!mailEnabled()) {
-    if (!config.isProd) console.log("[jogos] (dev, sem envio) link para confirmar o e-mail: " + url);
-    return !config.isProd;
-  }
+  // Em produção sem envio ninguém receberia o link.
+  if (!mailEnabled() && config.isProd) return false;
   try {
-    await sendEmailVerification(email, user.displayName, url, VERIFICATION_HOURS);
-    return true;
+    return await withMailSlot({ kind: "verify", userId: user.id, priority: false }, async () => {
+      const token = randomBytes(32).toString("base64url");
+      await prisma.emailVerification.create({
+        data: {
+          userId: user.id,
+          email,
+          tokenHash: sha256(token).toString("hex"),
+          expiresAt: new Date(Date.now() + VERIFICATION_HOURS * 60 * MINUTE_MS),
+        },
+      });
+      const query = next ? "?next=" + encodeURIComponent(next) : "";
+      const url = config.PUBLIC_ORIGIN + "/confirmar-email" + query + "#" + token;
+      if (!mailEnabled()) console.log("[jogos] (dev, sem envio) link para confirmar o e-mail: " + url);
+      else await sendEmailVerification(email, user.displayName, url, VERIFICATION_HOURS);
+    });
   } catch (error) {
     console.error("[jogos] falha ao enviar e-mail de confirmação:", error);
     return false;
   }
 }
 
-async function verificationLimitReached(userId: string): Promise<boolean> {
-  const recent = await prisma.emailVerification.count({
-    where: { userId, createdAt: { gt: new Date(Date.now() - 60 * MINUTE_MS) } },
-  });
-  return recent >= MAX_EMAILS_PER_HOUR;
-}
-
 /** Nunca informa se a conta existe. */
 export async function resendVerification(email: string, next?: string): Promise<void> {
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || !user.isActive || user.emailVerifiedAt || (await verificationLimitReached(user.id))) return;
+  if (!user || !user.isActive || user.emailVerifiedAt) return;
   await sendVerification(user, email, next);
 }
 
@@ -171,7 +164,11 @@ export async function confirmEmail(token: string, userAgent?: string) {
     })
     .catch(rethrowUnique);
   if (!activated) return { user, session: null };
-  sendInBackground(() => sendWelcome(user.email as string, user.displayName));
+  sendInBackground(() =>
+    withMailSlot({ kind: "notice", userId: user.id, priority: false }, () =>
+      sendWelcome(user.email as string, user.displayName)
+    )
+  );
   await prisma.user.update({ where: { id: user.id }, data: { lastSeenAt: now } });
   return { user, session: await createSession(user.id, userAgent) };
 }
@@ -233,7 +230,7 @@ export async function updateCredentials(
   if (newEmail && (await prisma.user.findUnique({ where: { email: newEmail } }))) {
     throw serviceError("EMAIL_TAKEN", "Este e-mail já tem uma conta");
   }
-  if (pendingEmail && (await verificationLimitReached(userId))) {
+  if (pendingEmail && (await accountMailLimitReached(userId, "verify"))) {
     throw serviceError("RATE_LIMITED", "Muitos e-mails enviados. Tente mais tarde");
   }
   if (newEmail && !pendingEmail) {
@@ -249,7 +246,7 @@ export async function updateCredentials(
   await invalidateLinks(prisma, userId);
   if (input.password && updated.email) {
     const to = updated.email;
-    sendInBackground(() => sendPasswordChanged(to));
+    sendInBackground(() => withMailSlot({ kind: "notice", userId, priority: true }, () => sendPasswordChanged(to)));
   }
   const emailSent = pendingEmail ? await sendVerification(updated, pendingEmail) : false;
   return { user: updated, pendingEmail, emailSent };
@@ -282,17 +279,12 @@ export async function requestReset(email: string): Promise<void> {
   const user = await prisma.user.findUnique({ where: { email } });
   if (!user || !user.isActive) return;
   if (!mailEnabled() && config.isProd) return;
-  const recent = await prisma.passwordReset.count({
-    where: { userId: user.id, createdAt: { gt: new Date(Date.now() - 60 * MINUTE_MS) } },
+  // Conta ainda não confirmada qualquer um pode ter criado: não usa a parte reservada.
+  await withMailSlot({ kind: "reset", userId: user.id, priority: !user.mustVerifyEmail }, async () => {
+    const { url } = await createResetLink(user.id, config.PASSWORD_RESET_MINUTES, email);
+    if (mailEnabled()) await sendPasswordReset(email, user.displayName, url, config.PASSWORD_RESET_MINUTES);
+    else console.log("[jogos] (dev, sem envio) link para redefinir a senha: " + url);
   });
-  if (recent >= MAX_EMAILS_PER_HOUR) return;
-
-  const { url } = await createResetLink(user.id, config.PASSWORD_RESET_MINUTES, email);
-  if (mailEnabled()) {
-    await sendPasswordReset(email, user.displayName, url, config.PASSWORD_RESET_MINUTES);
-  } else {
-    console.log("[jogos] (dev, sem envio) link para redefinir a senha: " + url);
-  }
 }
 
 export async function resetPassword(token: string, password: string): Promise<string> {
@@ -323,7 +315,8 @@ export async function resetPassword(token: string, password: string): Promise<st
   });
   if (user.email) {
     const to = user.email;
-    sendInBackground(() => sendPasswordChanged(to));
+    const slot = { kind: "notice", userId: user.id, priority: !user.mustVerifyEmail } as const;
+    sendInBackground(() => withMailSlot(slot, () => sendPasswordChanged(to)));
   }
   return user.id;
 }

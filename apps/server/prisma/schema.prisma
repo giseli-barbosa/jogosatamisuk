@@ -81,6 +81,17 @@ model EmailVerification {
   @@index([userId])
 }
 
+// Um registro por e-mail enviado (ou em envio): base do limite por conta e do teto do dia.
+model EmailSend {
+  id        String   @id @default(cuid())
+  kind      String
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+}
+
 model Invite {
   id          String    @id @default(cuid())
   token       String    @unique
