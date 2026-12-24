@@ -51,6 +51,8 @@ Requer Node ≥ 22 e npm ≥ 10.
 
 ```bash
 cp .env.example .env   # preencher valores reais; nunca versionar o .env
+echo 'DATABASE_URL=file:./dev.db' > apps/server/.env                      # lido pelo Prisma
+echo 'NEXT_PUBLIC_SOCKET_URL=http://localhost:3006' > apps/web/.env.local  # lido pelo Next
 npm install
 npm run db:generate
 npm run db:push
@@ -59,8 +61,13 @@ npm run dev:server     # terminal 1 — porta 3006
 npm run dev:web        # terminal 2 — porta 3005
 ```
 
-Verificação rápida: `npm run smoke` (com os serviços a correr) e
-`npm run typecheck:shared` / `npm run typecheck:server`.
+Abra sempre por `http://localhost:3005` (o servidor recusa outras origens).
+
+Verificações: `npm test` (regras do Stop), `npm run typecheck:shared`,
+`typecheck:server`, `typecheck:web` e `npm run smoke` (com os serviços a
+correr; o PIN do admin vai na variável `ADMIN_PIN`).
+
+Avaliação e próximos passos: [docs/AVALIACAO.md](docs/AVALIACAO.md).
 
 ## Docker
 

@@ -12,9 +12,9 @@ RUN npm ci
 COPY packages/shared packages/shared
 COPY apps/server apps/server
 
-RUN npm run build -w packages/shared \
-  && npm run build -w apps/server \
-  && npx prisma generate --schema apps/server/prisma/schema.prisma
+RUN npx prisma generate --schema apps/server/prisma/schema.prisma \
+  && npm run build -w packages/shared \
+  && npm run build -w apps/server
 
 FROM node:22-alpine AS runtime
 ENV NODE_ENV=production
