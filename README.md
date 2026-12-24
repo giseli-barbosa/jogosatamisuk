@@ -55,7 +55,7 @@ echo 'DATABASE_URL=file:./dev.db' > apps/server/.env                      # lido
 echo 'NEXT_PUBLIC_SOCKET_URL=http://localhost:3006' > apps/web/.env.local  # lido pelo Next
 npm install
 npm run db:generate
-npm run db:push
+npm run db:deploy      # aplica as migrações
 npm run db:seed
 npm run dev:server     # terminal 1 — porta 3006
 npm run dev:web        # terminal 2 — porta 3005
@@ -63,11 +63,28 @@ npm run dev:web        # terminal 2 — porta 3005
 
 Abra sempre por `http://localhost:3005` (o servidor recusa outras origens).
 
-Verificações: `npm test` (regras do Stop), `npm run typecheck:shared`,
+Se o seu banco local foi criado antes com `db:push`, marque a migração inicial
+uma única vez antes do `db:deploy`:
+`cd apps/server && npx prisma migrate resolve --applied 0_init`.
+
+Verificações: `npm test` (Stop, contas, salas e painel, num banco temporário), `npm run typecheck:shared`,
 `typecheck:server`, `typecheck:web` e `npm run smoke` (com os serviços a
 correr; o PIN do admin vai na variável `ADMIN_PIN`).
 
 Avaliação e próximos passos: [docs/AVALIACAO.md](docs/AVALIACAO.md).
+
+## Contas, convites e painel
+
+- **Conta:** nome, e-mail e senha em `/cadastro`. Entra-se com e-mail ou nome.
+- **Nome e PIN** (convite de acesso) continuam valendo. No Perfil, a pessoa
+  acrescenta e-mail e senha e mantém o histórico; a senha substitui o PIN.
+- **Convite para a sala:** `/entrar/CODIGO`, ou `/entrar/CODIGO?assistir=1` para
+  só assistir. Quem não tem conta entra ou se cadastra e volta para a sala.
+- **Painel** (`/admin`): contas com papel de administrador. `ADMIN_NAME` com
+  `ADMIN_PIN` entra sempre, e essa conta não pode ser rebaixada nem desativada.
+- **Esqueci a senha:** precisa de `SMTP_HOST` e `MAIL_FROM` no `.env` (em geral
+  também `SMTP_USER` e `SMTP_PASS`). Sem isso, o administrador gera um link de
+  uso único no painel. Em desenvolvimento, o link aparece no log do servidor.
 
 ## Docker
 
