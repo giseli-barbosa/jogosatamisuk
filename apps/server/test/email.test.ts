@@ -130,6 +130,24 @@ test("reenvio que falha não derruba o link que a pessoa já tem", async (t) => 
   assert.equal((await app.post("/auth/confirm-email", { token, password: "girassol-9" })).status, 200);
 });
 
+test("endereço que já tem conta recebe um aviso, não um link", async () => {
+  const owner = await app.account("Sol");
+  sent = [];
+  assert.equal((await signUp("Curiosa", owner.email)).body.data.emailSent, true);
+  const { mail } = await received(owner.email, /já tem uma conta/);
+  assert.match(mail.text, /\/esqueci-senha/);
+  assert.doesNotMatch(mail.text, /confirmar-email/);
+});
+
+test("cadastros repetidos com o endereço de outra pessoa não enchem a caixa dela", async () => {
+  const owner = await app.account("Lia"); // o cadastro dela já é a primeira mensagem da hora
+  sent = [];
+  const replies = await Promise.all([0, 1, 2, 3, 4].map((n) => signUp("Chato" + n, owner.email)));
+  assert.deepEqual(replies.map((reply) => reply.body.data.emailSent), [true, true, true, true, true]);
+  await pause();
+  assert.equal(count(owner.email, /já tem uma conta/), 2);
+});
+
 test("o painel sabe que o envio está ligado", async () => {
   assert.equal((await app.get("/admin/overview", await app.admin())).body.data.emailEnabled, true);
 });

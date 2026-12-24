@@ -29,6 +29,7 @@ export interface AdminUser {
   email: string | null;
   emailVerifiedAt: string | null;
   mustVerifyEmail: boolean;
+  claimedEmail: string | null;
   isMaster: boolean;
   role: "ADMIN" | "PLAYER";
   isActive: boolean;

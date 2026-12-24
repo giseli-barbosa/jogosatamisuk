@@ -2,7 +2,7 @@
 import { prisma } from "../db/client";
 import { config } from "../config";
 
-const MAILS_PER_ACCOUNT_HOUR = 3;
+export const MAILS_PER_HOUR = 3;
 const HOUR_MS = 3_600_000;
 
 export type MailKind = "verify" | "reset" | "notice";
@@ -17,7 +17,7 @@ export interface MailSlot {
 // Uma reserva por vez, para pedidos simultâneos não furarem o limite.
 let queue: Promise<unknown> = Promise.resolve();
 
-function inTurn<T>(task: () => Promise<T>): Promise<T> {
+export function inTurn<T>(task: () => Promise<T>): Promise<T> {
   const result = queue.then(task);
   queue = result.catch(() => undefined);
   return result;
@@ -27,7 +27,7 @@ export async function accountMailLimitReached(userId: string, kind: MailKind): P
   const recent = await prisma.emailSend.count({
     where: { userId, kind, createdAt: { gt: new Date(Date.now() - HOUR_MS) } },
   });
-  return recent >= MAILS_PER_ACCOUNT_HOUR;
+  return recent >= MAILS_PER_HOUR;
 }
 
 async function reserve({ kind, userId, priority }: MailSlot): Promise<string | null> {

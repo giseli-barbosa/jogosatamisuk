@@ -78,7 +78,7 @@ test("cadastro recusa dados ruins, repetidos e o nome do administrador", async (
   assert.equal(await code({ ...ok, displayName: ADMIN.name.toUpperCase() }), "NAME_TAKEN");
   assert.equal(await code(ok), undefined);
   assert.equal(await code({ ...ok, email: "outro@example.com" }), "NAME_TAKEN");
-  assert.equal(await code({ ...ok, displayName: "Outro", email: "BETO@example.com" }), "EMAIL_TAKEN");
+  assert.equal(await code({ ...ok, displayName: "Outro", email: "BETO@example.com" }), undefined, "não revela");
 });
 
 test("sair encerra a sessão e derruba o socket aberto", async () => {
@@ -306,4 +306,67 @@ test("se o endereço novo ganha dono antes da confirmação, nada muda", async (
   await app.prisma.user.create({ data: { displayName: "Chegou antes", email: "disputado@example.com" } });
   assert.equal((await app.post("/auth/confirm-email", { token, password })).body.error.code, "EMAIL_TAKEN");
   assert.equal((await app.prisma.user.findUniqueOrThrow({ where: { id } })).email, email);
+});
+
+test("cadastro, convite e Perfil respondem igual para e-mail livre ou já usado", async (t) => {
+  const link = catchLinks(t);
+  const owner = await app.account("Quim");
+  await link("/confirmar-email"); // o do cadastro de quem é dono do endereço
+  const signUp = (displayName: string, email: string) =>
+    app.post("/auth/register", { displayName, email, password: "senha-da-sonda" });
+  const shape = ({ status, cookie, body }: Awaited<ReturnType<typeof signUp>>) =>
+    [status, cookie, body.data.confirmEmail, body.data.emailSent, Object.keys(body.data.user).sort()];
+
+  const free = await signUp("Sonda livre", "livre@example.com");
+  const taken = await signUp("Sonda usada", owner.email);
+  assert.deepEqual(shape(taken), shape(free));
+  assert.equal((await login("livre@example.com", "senha-da-sonda")).body.error.code, "EMAIL_UNVERIFIED");
+  assert.equal((await login(owner.email, "senha-da-sonda")).body.error.code, "EMAIL_UNVERIFIED");
+  assert.equal((await login(owner.email, "chute-errado")).body.error.code, "BAD_CREDENTIALS");
+  assert.equal((await login(owner.email, owner.password)).status, 200, "a conta de quem é dono não muda");
+  assert.equal((await signUp("Sonda usada", "terceiro@example.com")).body.error.code, "NAME_TAKEN");
+
+  const admin = await app.admin();
+  const token = (await app.post("/admin/invites", { maxUses: 1 }, admin)).body.data.invite.token;
+  const invited = { token, displayName: "Sonda convite", email: owner.email, password: "senha-da-sonda" };
+  assert.equal((await app.post("/auth/redeem", invited)).body.data.confirmEmail, true);
+
+  const rui = await app.account("Rui");
+  const change = await app.post("/me/credentials", { current: rui.password, email: owner.email }, rui.cookie);
+  const { email, pendingEmail, emailSent } = change.body.data;
+  assert.deepEqual([change.status, email, pendingEmail, emailSent], [200, rui.email, owner.email, true]);
+  assert.equal((await app.prisma.user.findUniqueOrThrow({ where: { id: rui.id } })).email, rui.email);
+});
+
+test("conta nunca confirmada libera o nome quando o link vence; conta que já entrou fica", async (t) => {
+  t.mock.method(console, "log", () => undefined);
+  const body = { displayName: "Sumida", email: "sumida@example.com", password: "girassol-9" };
+  const first = (await app.post("/auth/register", body)).body.data.user.id as string;
+  const again = () => app.post("/auth/register", { ...body, email: "sumida2@example.com" });
+  const expire = (userId: string) =>
+    app.prisma.emailVerification.updateMany({ where: { userId }, data: { expiresAt: new Date(0) } });
+  const age = (id: string) =>
+    app.prisma.user.update({ where: { id }, data: { createdAt: new Date(Date.now() - 48 * 3_600_000) } });
+
+  assert.equal((await again()).body.error.code, "NAME_TAKEN");
+  await age(first);
+  assert.equal((await again()).body.error.code, "NAME_TAKEN", "o link ainda vale");
+  await expire(first);
+  assert.equal((await again()).status, 200);
+  assert.equal(await app.prisma.user.count({ where: { id: first } }), 0);
+
+  const admin = await app.admin();
+  const token = (await app.post("/admin/invites", { maxUses: 1 }, admin)).body.data.invite.token;
+  const invited = { ...body, token, displayName: "Convidada", email: "convidada@example.com" };
+  const guest = (await app.post("/auth/redeem", invited)).body.data.user.id as string;
+  await age(guest);
+  await expire(guest);
+  const retry = await app.post("/auth/register", { ...body, displayName: "Convidada", email: "c2@example.com" });
+  assert.equal(retry.status, 200, "o convite usado não trava a liberação");
+
+  const used = await app.account("Antiga");
+  await age(used.id);
+  await expire(used.id);
+  const reply = await app.post("/auth/register", { ...body, displayName: "Antiga", email: "nova@example.com" });
+  assert.equal(reply.body.error.code, "NAME_TAKEN");
 });

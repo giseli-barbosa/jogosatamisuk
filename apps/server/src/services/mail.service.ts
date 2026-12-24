@@ -149,6 +149,20 @@ export function sendWelcome(to: string, name: string): Promise<void> {
   });
 }
 
+/** Vai para o dono do endereço quando alguém tenta usá-lo em outra conta. */
+export function sendEmailAlreadyUsed(to: string): Promise<void> {
+  return send(to, {
+    subject: "Este e-mail já tem uma conta",
+    title: "Você já tem uma conta",
+    paragraphs: [
+      "Alguém tentou usar este e-mail em um cadastro.",
+      "Se foi você, entre com a sua senha. Se não lembra dela, crie uma nova.",
+    ],
+    button: { label: "Criar nova senha", url: config.PUBLIC_ORIGIN + "/esqueci-senha" },
+    footer: "Se não foi você, ignore esta mensagem: nada mudou na sua conta.",
+  });
+}
+
 export function sendPasswordChanged(to: string): Promise<void> {
   return send(to, {
     subject: "Sua senha foi alterada",

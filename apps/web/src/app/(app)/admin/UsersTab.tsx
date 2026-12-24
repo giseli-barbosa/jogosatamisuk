@@ -84,7 +84,10 @@ export default function UsersTab() {
                 {!user.isActive && <span className={tagClass}>desativado</span>}
               </p>
               <p className="mt-1 break-all text-xs text-felt-500">
-                {user.email ?? "sem e-mail (nome e PIN)"}
+                {user.email ??
+                  (user.mustVerifyEmail && user.claimedEmail
+                    ? `pediu ${user.claimedEmail}, que já tem conta`
+                    : "sem e-mail")}
                 {user.email && (user.emailVerifiedAt ? " · confirmado" : " · não confirmado")}
               </p>
               <p className="text-xs text-felt-500">

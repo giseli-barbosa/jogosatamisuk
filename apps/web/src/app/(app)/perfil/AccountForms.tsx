@@ -74,7 +74,7 @@ export default function AccountForms({ user, account, onChange, onRename }: {
     if (!saved.pendingEmail) return "Dados de acesso atualizados.";
     setEmail(saved.email ?? "");
     return saved.emailSent
-      ? `Enviamos um link para ${saved.pendingEmail}. O novo e-mail passa a valer quando você confirmar.`
+      ? `Enviamos uma mensagem para ${saved.pendingEmail}. O novo e-mail passa a valer quando você confirmar.`
       : "O e-mail não mudou: não conseguimos enviar a confirmação. Tente de novo daqui a pouco.";
   }
 

@@ -36,8 +36,8 @@ export default function ConfirmPending({ email: initial, next, sent }: {
     <form onSubmit={handleSubmit} className="space-y-4">
       {sent === true && (
         <Notice>
-          Conta criada. Enviamos um link para <b>{initial}</b>: abra-o para confirmar o e-mail e entrar. Veja também o
-          spam.
+          Conta criada. Enviamos uma mensagem para <b>{initial}</b>: siga o que ela diz para confirmar o e-mail e
+          entrar. Veja também o spam.
         </Notice>
       )}
       {sent === false && (
