@@ -7,6 +7,7 @@ import { startServer } from "./helpers";
 let message = "";
 const smtp = net.createServer((socket) => {
   let inData = false;
+  socket.on("error", () => undefined);
   socket.write("220 teste\r\n");
   socket.on("data", (chunk) => {
     const text = chunk.toString();
@@ -36,12 +37,44 @@ after(async () => {
   smtp.close();
 });
 
-test("com SMTP configurado, a recuperação envia o link por e-mail", async () => {
-  const { email } = await app.account("Joana");
-  const reply = await app.post("/auth/forgot", { email });
-  assert.equal(reply.body.data.emailEnabled, true);
-  while (!message.endsWith("\r\n.\r\n")) await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.match(message, /To: joana@example\.com/);
-  // Desfaz as quebras do quoted-printable antes de procurar o link.
-  assert.match(message.replace(/=\r\n/g, ""), /\/redefinir-senha#[\w-]{43}/);
+/** Corpo e assunto sem as codificações de e-mail, para procurar textos e links. */
+async function received(to: string): Promise<string> {
+  for (let i = 0; i < 300; i += 1) {
+    const mail = message.split("\r\n.\r\n").slice(0, -1).find((text) => text.includes("To: " + to));
+    if (mail) {
+      message = "";
+      const bytes = mail.replace(/=\r\n/g, "").replace(/=([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      return Buffer.from(bytes, "latin1").toString("utf8");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("nenhum e-mail para " + to);
+}
+
+test("com SMTP, o cadastro envia a confirmação e, depois de confirmar, as boas-vindas", async () => {
+  const email = "joana@example.com";
+  const reply = await app.post("/auth/register", { displayName: "Joana <b>", email, password: "girassol-9" });
+  assert.deepEqual([reply.body.data.confirmEmail, reply.body.data.emailSent], [true, true]);
+  const mail = await received(email);
+  assert.match(mail, /From: jogos@example\.com/);
+  assert.match(mail, /Joana &lt;b&gt;/, "o nome é escapado no HTML");
+  const token = /\/confirmar-email#([\w-]{43})/.exec(mail)![1];
+  assert.equal((await app.post("/auth/confirm-email", { token })).body.data.signedIn, true);
+  assert.match(await received(email), /Sua conta está pronta/);
+});
+
+test("com SMTP, a recuperação envia o link e a troca de senha é avisada", async () => {
+  const { email } = await app.account("Karen");
+  await received(email);
+  assert.equal((await app.post("/auth/forgot", { email })).body.data.emailEnabled, true);
+  const token = /\/redefinir-senha#([\w-]{43})/.exec(await received(email))![1];
+  assert.equal((await app.post("/auth/reset", { token, password: "outra-senha-1" })).status, 200);
+  assert.match(await received(email), /A senha da sua conta foi alterada/);
+});
+
+test("se o servidor de e-mail cair, a conta é criada e a resposta diz que o envio falhou", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  await new Promise<void>((resolve) => smtp.close(() => resolve()));
+  const reply = await app.post("/auth/register", { displayName: "Leo", email: "leo@example.com", password: "girassol-9" });
+  assert.deepEqual([reply.status, reply.body.data.confirmEmail, reply.body.data.emailSent], [200, true, false]);
 });

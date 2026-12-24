@@ -81,7 +81,10 @@ export async function startServer(env: Record<string, string> = {}) {
       const email = displayName.normalize("NFD").replace(/\W/g, "").toLowerCase() + "@example.com";
       const reply = await call("POST", "/auth/register", { displayName, email, password });
       if (reply.status !== 200) throw new Error("cadastro falhou: " + JSON.stringify(reply.body));
-      return { cookie: reply.cookie, id: reply.body.data.user.id as string, email, password };
+      const id = reply.body.data.user.id as string;
+      await prisma.user.update({ where: { id }, data: { mustVerifyEmail: false, emailVerifiedAt: new Date() } });
+      const { cookie } = await call("POST", "/auth/login", { identifier: email, password });
+      return { cookie, id, email, password };
     },
     async admin() {
       return (await call("POST", "/auth/login", { displayName: ADMIN.name, pin: ADMIN.pin })).cookie;

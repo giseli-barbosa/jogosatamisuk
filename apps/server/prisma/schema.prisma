@@ -17,6 +17,9 @@ model User {
   pinHash        String?
   email          String?   @unique
   passwordHash   String?
+  emailVerifiedAt DateTime?
+  // Conta nova que ainda não confirmou o e-mail: não pode entrar.
+  mustVerifyEmail Boolean  @default(false)
   isActive       Boolean   @default(true)
   createdAt      DateTime  @default(now())
   lastSeenAt     DateTime?
@@ -31,6 +34,7 @@ model User {
   achievements   UserAchievement[]
   hostedMatches  Match[]   @relation("MatchHost")
   passwordResets PasswordReset[]
+  emailVerifications EmailVerification[]
 
   @@index([role])
 }
@@ -53,6 +57,22 @@ model PasswordReset {
   id        String    @id @default(cuid())
   userId    String
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Preenchido só quando o link foi enviado por e-mail: usá-lo prova a posse do endereço.
+  email     String?
+  tokenHash String    @unique
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  @@index([userId])
+}
+
+// O e-mail só passa a valer na conta quando o link enviado a ele é aberto.
+model EmailVerification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email     String
   tokenHash String    @unique
   createdAt DateTime  @default(now())
   expiresAt DateTime

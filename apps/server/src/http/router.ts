@@ -43,28 +43,39 @@ api.use((req: Request, res: Response, next: NextFunction) => {
 
 const avatarSchema = z.string().max(24).optional();
 
+const accountSchema = z.object({
+  displayName: accounts.displayNameSchema,
+  email: accounts.emailSchema,
+  password: accounts.passwordSchema,
+  avatarId: avatarSchema,
+});
+
+const FIELD_ERRORS: Record<string, string> = {
+  displayName: "BAD_NAME",
+  email: "BAD_EMAIL",
+  password: "BAD_PASSWORD",
+  token: "INVITE_INVALID",
+};
+
+function failField(res: Response, error: z.ZodError): void {
+  fail(res, 400, FIELD_ERRORS[String(error.issues[0]?.path[0] ?? "")] ?? "INVALID_BODY");
+}
+
+/** Conta criada: abre a sessão ou avisa que falta confirmar o e-mail. */
+function sendNewAccount(res: Response, result: Awaited<ReturnType<typeof accounts.register>>): void {
+  const { user, session, emailSent } = result;
+  if (session) setSessionCookie(res, session.token, session.expiresAt);
+  res.json({ ok: true, data: { user: publicUser(user), confirmEmail: session === null, emailSent } });
+}
+
 api.post(
   "/auth/register",
   authLimiter,
   wrap(async (req, res) => {
-    const parsed = z
-      .object({
-        displayName: accounts.displayNameSchema,
-        email: accounts.emailSchema,
-        password: accounts.passwordSchema,
-        avatarId: avatarSchema,
-      })
-      .safeParse(req.body);
-    if (!parsed.success) {
-      const field = String(parsed.error.issues[0]?.path[0] ?? "");
-      const codes: Record<string, string> = { displayName: "BAD_NAME", email: "BAD_EMAIL", password: "BAD_PASSWORD" };
-      fail(res, 400, codes[field] ?? "INVALID_BODY");
-      return;
-    }
+    const parsed = accountSchema.extend({ next: accounts.nextSchema }).safeParse(req.body);
+    if (!parsed.success) return failField(res, parsed.error);
     try {
-      const { user, session } = await accounts.register(parsed.data, req.headers["user-agent"]);
-      setSessionCookie(res, session.token, session.expiresAt);
-      res.json({ ok: true, data: { user: publicUser(user) } });
+      sendNewAccount(res, await accounts.register(parsed.data, req.headers["user-agent"]));
     } catch (error) {
       failKnown(res, error);
     }
@@ -75,30 +86,43 @@ api.post(
   "/auth/redeem",
   authLimiter,
   wrap(async (req, res) => {
-    const parsed = z
-      .object({
-        token: z.string().min(10).max(128),
-        displayName: z.string().min(2).max(24),
-        avatarId: avatarSchema,
-        pin: z.string().min(4).max(12),
-      })
-      .safeParse(req.body);
-    if (!parsed.success) {
-      fail(res, 400, "INVALID_BODY");
-      return;
-    }
+    const parsed = accountSchema.extend({ token: z.string().min(10).max(128) }).safeParse(req.body);
+    if (!parsed.success) return failField(res, parsed.error);
     try {
-      const { user, session } = await invites.redeemInvite(parsed.data, req.headers["user-agent"]);
-      setSessionCookie(res, session.token, session.expiresAt);
-      res.json({ ok: true, data: { user: publicUser(user) } });
+      sendNewAccount(res, await invites.redeemInvite(parsed.data, req.headers["user-agent"]));
     } catch (error) {
-      const code =
-        typeof error === "object" && error !== null && "code" in error
-          ? String((error as { code?: unknown }).code)
-          : "ERROR";
-      const message = error instanceof Error ? error.message : "Falha ao resgatar convite";
-      fail(res, 400, code, message);
+      failKnown(res, error);
     }
+  })
+);
+
+api.post(
+  "/auth/confirm-email",
+  authLimiter,
+  wrap(async (req, res) => {
+    const parsed = z.object({ token: z.string().min(20).max(128) }).safeParse(req.body);
+    if (!parsed.success) return fail(res, 400, "CONFIRM_INVALID");
+    try {
+      const { session } = await accounts.confirmEmail(parsed.data.token, req.headers["user-agent"]);
+      if (session) setSessionCookie(res, session.token, session.expiresAt);
+      res.json({ ok: true, data: { signedIn: session !== null } });
+    } catch (error) {
+      failKnown(res, error);
+    }
+  })
+);
+
+api.post(
+  "/auth/resend-confirmation",
+  authLimiter,
+  wrap(async (req, res) => {
+    const parsed = z.object({ email: accounts.emailSchema, next: accounts.nextSchema }).safeParse(req.body);
+    if (!parsed.success) return failField(res, parsed.error);
+    // Sem await: o tempo de resposta não pode revelar se o e-mail existe.
+    accounts.resendVerification(parsed.data.email, parsed.data.next).catch((error) => {
+      console.error("[jogos] falha ao reenviar a confirmação:", error);
+    });
+    res.json({ ok: true, data: {} });
   })
 );
 
@@ -132,6 +156,11 @@ api.post(
       return;
     }
     failedLogins.clear(key);
+    // Só chega aqui quem acertou a senha, então dizer o motivo não revela contas a estranhos.
+    if (user.mustVerifyEmail) {
+      fail(res, 403, "EMAIL_UNVERIFIED");
+      return;
+    }
     const session = await auth.createSession(user.id, req.headers["user-agent"]);
     await prisma.user.update({ where: { id: user.id }, data: { lastSeenAt: new Date() } });
     setSessionCookie(res, session.token, session.expiresAt);
@@ -247,6 +276,7 @@ api.get(
       data: {
         account: {
           email: user.email,
+          emailVerified: user.emailVerifiedAt !== null,
           hasPassword: user.passwordHash !== null,
           isMaster: accounts.isMasterAccount(user),
         },
@@ -298,10 +328,13 @@ api.post(
       return;
     }
     try {
-      const updated = await accounts.updateCredentials(user.id, parsed.data);
+      const { user: updated, pendingEmail, emailSent } = await accounts.updateCredentials(user.id, parsed.data);
       failedLogins.clear(key);
       if (parsed.data.password) disconnectSessions(await auth.revokeUserSessions(user.id, sessionId));
-      res.json({ ok: true, data: { email: updated.email, hasPassword: updated.passwordHash !== null } });
+      res.json({
+        ok: true,
+        data: { email: updated.email, hasPassword: updated.passwordHash !== null, pendingEmail, emailSent },
+      });
     } catch (error) {
       if ((error as { code?: unknown }).code === "BAD_CREDENTIALS") failedLogins.add(key);
       failKnown(res, error);

@@ -24,6 +24,9 @@ const ERROR_STATUS: Record<string, number> = {
   NAME_TAKEN: 409,
   MASTER_ACCOUNT: 409,
   RESET_INVALID: 400,
+  CONFIRM_INVALID: 400,
+  INVITE_INVALID: 400,
+  RATE_LIMITED: 429,
 };
 
 /** Responde erros conhecidos dos serviços; os demais seguem para o tratamento geral (500). */
