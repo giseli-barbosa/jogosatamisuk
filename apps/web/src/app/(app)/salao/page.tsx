@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { C2S, GAME_META, GAME_SLUGS, type GameSlug, type RoomSnapshot } from "@jogos/shared";
+import { codeText } from "@/lib/messages";
 import { getSocket } from "@/lib/socket";
 
 const ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
@@ -44,21 +45,21 @@ export default function SalaoPage() {
         if (ack && ack.ok && ack.data) {
           router.push("/sala/" + ack.data.room.code);
         } else {
-          setError(ack && ack.error ? ack.error.code : "Falha ao criar a sala.");
+          setError(ack && ack.error ? codeText(ack.error.code) : "Falha ao criar a sala.");
         }
       });
     },
     [busy, router]
   );
 
-  const joinRoom = useCallback(() => {
+  const joinRoom = useCallback((watch: boolean) => {
     const code = joinCode.trim().toUpperCase();
     if (!ROOM_CODE_PATTERN.test(code)) {
       setError("Código inválido. Use as 6 letras/números do convite.");
       return;
     }
     setError("");
-    router.push("/sala/" + code);
+    router.push("/sala/" + code + (watch ? "?assistir=1" : ""));
   }, [joinCode, router]);
 
   return (
@@ -67,7 +68,7 @@ export default function SalaoPage() {
         <div>
           <h1 className="font-display text-3xl font-bold text-ivory-50">Salão de jogos</h1>
           <p className="mt-1 text-sm text-ivory-100/70">
-            Crie uma mesa para os seus convidados ou entre com um código.
+            Crie uma mesa, ajuste as regras e mande o link para os amigos, ou entre com um código.
           </p>
         </div>
         <span
@@ -141,13 +142,21 @@ export default function SalaoPage() {
             type="button"
             className="btn-felt"
             disabled={!connected || joinCode.length === 0}
-            onClick={joinRoom}
+            onClick={() => joinRoom(false)}
           >
             Entrar na sala
           </button>
+          <button
+            type="button"
+            className="rounded-xl border border-felt-700/40 px-4 py-2.5 text-sm font-semibold text-felt-700 transition hover:bg-ivory-100 disabled:opacity-50"
+            disabled={!connected || joinCode.length === 0}
+            onClick={() => joinRoom(true)}
+          >
+            Só assistir
+          </button>
         </div>
         <p className="mt-2 text-xs text-felt-500">
-          Você poderá jogar se houver lugar livre, ou assistir como espectador.
+          Você joga se houver lugar livre. Quem só assiste pode sentar depois.
         </p>
       </section>
 

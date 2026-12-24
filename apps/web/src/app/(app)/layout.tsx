@@ -1,8 +1,9 @@
 // apps/web/src/app/(app)/layout.tsx
 import Link from "next/link";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
+import { withNext } from "@/lib/next";
 import { getSessionUser } from "@/lib/session";
 
 const BACKEND = process.env.INTERNAL_API_URL ?? "http://127.0.0.1:3006";
@@ -33,7 +34,11 @@ async function logoutAction(): Promise<void> {
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const user = await getSessionUser();
-  if (!user) redirect("/login");
+  if (!user) {
+    const path = (await headers()).get("x-next-path") ?? "/salao";
+    const room = /^\/sala\/(.+)$/.exec(path);
+    redirect(room ? "/entrar/" + room[1] : withNext("/login", path));
+  }
 
   const initial = user.displayName.trim().charAt(0).toUpperCase() || "?";
   const isAdmin = user.role === "ADMIN";

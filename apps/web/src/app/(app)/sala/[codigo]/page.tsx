@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getSocket } from "@/lib/socket";
 import { getMe } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
+import { codeText } from "@/lib/messages";
 import { useRoom } from "@/hooks/useRoom";
 import PlayerSeatCard from "@/components/lobby/PlayerSeat";
 import LobbySettings, { getRoomTheme } from "@/components/lobby/LobbySettings";
@@ -37,8 +39,15 @@ interface StandingsView {
   mvpUserId: string | null;
 }
 
-export default function SalaPage({ params }: { params: Promise<{ codigo: string }> }) {
+const headerButton =
+  "rounded-full border border-[color:var(--color-brass-500)]/50 px-4 py-1.5 text-sm font-semibold text-[color:var(--color-paper)] transition hover:bg-[color:var(--color-felt-700)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--color-brass-300)]";
+
+export default function SalaPage({ params, searchParams }: {
+  params: Promise<{ codigo: string }>;
+  searchParams: Promise<{ assistir?: string }>;
+}) {
   const { codigo } = use(params);
+  const asSpectator = use(searchParams).assistir === "1";
   const code = codigo.toUpperCase();
   const router = useRouter();
   const roomRef = useRef<HTMLDivElement | null>(null);
@@ -52,7 +61,7 @@ export default function SalaPage({ params }: { params: Promise<{ codigo: string 
   const [standings, setStandings] = useState<StandingsView | null>(null);
   const [toast, setToast] = useState<{ text: string; err: boolean } | null>(null);
 
-  const { room, canStart, connected, loading, error, closed, reactions, sendReaction, emit, actions } = useRoom(code);
+  const { room, canStart, connected, loading, error, closed, reactions, sendReaction, emit, actions } = useRoom(code, asSpectator);
 
   const showToast = useCallback((text: string, err: boolean) => {
     setToast({ text, err });
@@ -154,15 +163,18 @@ export default function SalaPage({ params }: { params: Promise<{ codigo: string 
     router.push("/salao");
   }
 
-  function copyCode() {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(code).then(
-        () => showToast("Código " + code + " copiado.", false),
-        () => showToast("Código da sala: " + code, false)
-      );
-    } else {
-      showToast("Código da sala: " + code, false);
-    }
+  async function copyCode() {
+    showToast((await copyText(code)) ? "Código " + code + " copiado." : "Código da sala: " + code, false);
+  }
+
+  async function copyLink(watch: boolean) {
+    const url = window.location.origin + "/entrar/" + code + (watch ? "?assistir=1" : "");
+    showToast((await copyText(url)) ? "Link copiado. É só colar na conversa." : url, false);
+  }
+
+  async function switchRoom() {
+    await actions.leave();
+    window.location.reload();
   }
 
   function nameOf(userId: string): string {
@@ -191,7 +203,12 @@ export default function SalaPage({ params }: { params: Promise<{ codigo: string 
       <main className="mx-auto w-full max-w-5xl px-4 py-10">
         <div className="card-wood p-6 text-center" style={{ color: "var(--color-ink)" }}>
           <p className="font-display text-xl font-bold">Sala indisponível</p>
-          <p className="mt-2 text-sm opacity-70">Motivo: {reason}</p>
+          <p className="mt-2 text-sm opacity-70">{codeText(reason)}</p>
+          {reason === "ALREADY_IN_ROOM" && (
+            <button type="button" className="btn-felt mr-2 mt-5" onClick={switchRoom}>
+              Sair da outra e entrar nesta
+            </button>
+          )}
           <Link href="/salao" className="btn-felt mt-5 inline-block">
             Voltar ao salão
           </Link>
@@ -230,13 +247,23 @@ export default function SalaPage({ params }: { params: Promise<{ codigo: string 
             {theme.name}
           </span>
 
-          <button
-            type="button"
-            onClick={leaveRoom}
-            className="ml-auto rounded-full border border-[color:var(--color-brass-500)]/50 px-4 py-1.5 text-sm font-semibold text-[color:var(--color-paper)] transition hover:bg-[color:var(--color-felt-700)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--color-brass-300)]"
-          >
-            Sair da sala
-          </button>
+          <div className="flex flex-wrap gap-2 sm:ml-auto">
+            <button
+              type="button"
+              onClick={() => copyLink(false)}
+              className={headerButton + " bg-[color:var(--color-felt-700)]"}
+            >
+              Copiar convite
+            </button>
+            {room.settings.allowSpectators && (
+              <button type="button" onClick={() => copyLink(true)} className={headerButton}>
+                Convite para assistir
+              </button>
+            )}
+            <button type="button" onClick={leaveRoom} className={headerButton}>
+              Sair da sala
+            </button>
+          </div>
         </header>
 
         {isSpectator && (
