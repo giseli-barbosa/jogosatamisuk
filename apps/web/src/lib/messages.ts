@@ -10,6 +10,8 @@ const MESSAGES: Record<string, string> = {
   NAME_TAKEN: "Este nome já está em uso. Escolha outro.",
   INVITE_INVALID: "Convite inválido, expirado ou esgotado.",
   RESET_INVALID: "Este link é inválido, venceu ou já foi usado. Peça outro.",
+  CONFIRM_INVALID: "Este link é inválido, venceu ou já foi usado. Entre com a sua senha ou peça outro link.",
+  EMAIL_UNVERIFIED: "Falta confirmar o seu e-mail.",
   MASTER_ACCOUNT: "A conta principal do administrador é definida no servidor e não pode ser alterada aqui.",
   OWN_ACCOUNT: "Você não pode fazer isso com a sua própria conta.",
   USER_NOT_FOUND: "Este usuário não existe mais.",

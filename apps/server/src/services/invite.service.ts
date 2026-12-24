@@ -1,8 +1,7 @@
 // apps/server/src/services/invite.service.ts
 import { randomBytes } from "node:crypto";
 import { prisma } from "../db/client";
-import { hashPin, createSession } from "./auth.service";
-import { displayNameSchema, isReservedName } from "./account.service";
+import { newAccountData, rethrowUnique, serviceError, welcomeAccount } from "./account.service";
 
 export interface CreateInviteInput {
   label?: string;
@@ -13,20 +12,9 @@ export interface CreateInviteInput {
 export interface RedeemInviteInput {
   token: string;
   displayName: string;
+  email: string;
+  password: string;
   avatarId?: string;
-  pin: string;
-}
-
-function serviceError(code: string, message: string): Error {
-  return Object.assign(new Error(message), { code });
-}
-
-function errorCode(error: unknown): string {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    const value = (error as { code?: unknown }).code;
-    return typeof value === "string" ? value : "";
-  }
-  return "";
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -50,14 +38,7 @@ export async function createInvite(adminId: string, input: CreateInviteInput) {
 export async function redeemInvite(input: RedeemInviteInput, userAgent?: string) {
   const invite = await prisma.invite.findUnique({ where: { token: input.token } });
   if (!invite) throw serviceError("INVITE_INVALID", "Convite inválido, expirado ou esgotado");
-
-  const parsedName = displayNameSchema.safeParse(input.displayName);
-  if (!parsedName.success) throw serviceError("BAD_NAME", "Nome deve ter de 2 a 24 caracteres, sem @");
-  const name = parsedName.data;
-  if (isReservedName(name)) throw serviceError("NAME_TAKEN", "Este nome já está em uso");
-  if (input.pin.length < 4 || input.pin.length > 12) {
-    throw serviceError("BAD_PIN", "PIN deve ter de 4 a 12 caracteres");
-  }
+  const account = newAccountData(input);
 
   const user = await prisma.$transaction(async (tx) => {
     const consumed = await tx.invite.updateMany({
@@ -74,25 +55,16 @@ export async function redeemInvite(input: RedeemInviteInput, userAgent?: string)
     }
     try {
       const created = await tx.user.create({
-        data: {
-          displayName: name,
-          avatarId: input.avatarId ? input.avatarId.slice(0, 24) : "pawn-01",
-          pinHash: hashPin(input.pin),
-          invitedById: invite.createdById,
-        },
+        data: { ...account, invitedById: invite.createdById },
       });
       await tx.inviteRedemption.create({ data: { inviteId: invite.id, userId: created.id } });
       return created;
     } catch (error) {
-      if (errorCode(error) === "P2002") {
-        throw serviceError("NAME_TAKEN", "Este nome já está em uso");
-      }
-      throw error;
+      return rethrowUnique(error);
     }
   });
 
-  const session = await createSession(user.id, userAgent);
-  return { user, session };
+  return welcomeAccount(user, undefined, userAgent);
 }
 
 export async function listInvites() {

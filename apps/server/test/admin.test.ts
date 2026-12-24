@@ -14,7 +14,7 @@ const ROUTES: [string, string][] = [
   ["get", "/admin/overview"], ["get", "/admin/users"], ["get", "/admin/rooms"],
   ["get", "/admin/matches"], ["get", "/admin/invites"], ["post", "/admin/invites"],
   ["post", "/admin/invites/x/revoke"], ["post", "/admin/users/x/status"], ["post", "/admin/users/x/role"],
-  ["post", "/admin/users/x/reset-link"], ["post", "/admin/rooms/ABCDEF/close"],
+  ["post", "/admin/users/x/reset-link"], ["post", "/admin/users/x/release"], ["post", "/admin/rooms/ABCDEF/close"],
 ];
 
 test("usuário comum e visitante não acessam nenhuma rota do painel; admin acessa", async () => {

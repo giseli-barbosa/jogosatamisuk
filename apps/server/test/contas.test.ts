@@ -1,4 +1,4 @@
-import { after, before, test } from "node:test";
+import { after, before, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { ADMIN, once, startServer } from "./helpers";
 
@@ -8,15 +8,47 @@ after(() => app.stop());
 
 const login = (identifier: string, password: string) => app.post("/auth/login", { identifier, password });
 
+/** Conta de antes do cadastro por e-mail: só nome e PIN. */
 async function legacyPlayer(displayName: string, pin: string) {
-  const admin = await app.admin();
-  const invite = await app.post("/admin/invites", { maxUses: 1 }, admin);
-  return app.post("/auth/redeem", { token: invite.body.data.invite.token, displayName, pin });
+  const { hashPin } = await import("../src/services/auth.service");
+  await app.prisma.user.create({ data: { displayName, pinHash: hashPin(pin) } });
+  return app.post("/auth/login", { displayName, pin });
 }
 
-test("cadastro guarda só o hash, abre sessão httpOnly e permite entrar por e-mail ou nome", async () => {
-  const ana = await app.post("/auth/register", { displayName: " Ana ", email: "Ana@Example.com", password: "girassol-9" });
-  assert.equal(ana.status, 200);
+/** Sem envio configurado, o link sai no console. Devolve uma função que espera o próximo link com o trecho dado. */
+function catchLinks(t: TestContext) {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  return async (path: string) => {
+    for (let i = 0; i < 300; i += 1) {
+      const at = lines.findIndex((line) => line.includes(path));
+      if (at >= 0) return new URL(lines.splice(at, 1)[0].split(": ").at(-1)!);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error("nenhum link com " + path);
+  };
+}
+
+const tokenOf = (url: URL) => url.hash.slice(1);
+
+test("cadastro só entra depois de confirmar o e-mail; guarda hash e usa cookie httpOnly", async (t) => {
+  const link = catchLinks(t);
+  const created = await app.post("/auth/register", {
+    displayName: " Ana ", email: "Ana@Example.com", password: "girassol-9", next: "/entrar/ABC123?assistir=1",
+  });
+  assert.equal(created.status, 200);
+  assert.equal(created.body.data.confirmEmail, true);
+  assert.equal(created.cookie, "", "sem sessão antes de confirmar");
+  assert.equal((await login("Ana", "girassol-9")).body.error.code, "EMAIL_UNVERIFIED");
+  assert.equal((await login("Ana", "errada-123")).body.error.code, "BAD_CREDENTIALS");
+
+  const url = await link("/confirmar-email");
+  assert.equal(url.searchParams.get("next"), "/entrar/ABC123?assistir=1");
+  const saved = await app.prisma.emailVerification.findFirstOrThrow({ where: { email: "ana@example.com" } });
+  assert.notEqual(saved.tokenHash, tokenOf(url));
+  const ana = await app.post("/auth/confirm-email", { token: tokenOf(url) });
+  assert.equal(ana.body.data.signedIn, true);
+  assert.equal((await app.post("/auth/confirm-email", { token: tokenOf(url) })).body.error.code, "CONFIRM_INVALID");
   assert.match(ana.setCookie, /HttpOnly/);
   assert.match(ana.setCookie, /SameSite=Lax/);
   assert.equal((await app.get("/auth/me", ana.cookie)).body.data.user.displayName, "Ana");
@@ -25,6 +57,7 @@ test("cadastro guarda só o hash, abre sessão httpOnly e permite entrar por e-m
   assert.equal(row.email, "ana@example.com");
   assert.ok(row.passwordHash?.startsWith("scrypt$") && !row.passwordHash.includes("girassol"));
   assert.equal(row.role, "PLAYER");
+  assert.ok(row.emailVerifiedAt);
 
   assert.equal((await login("ANA@example.com", "girassol-9")).status, 200);
   assert.equal((await login("Ana", "girassol-9")).status, 200);
@@ -53,7 +86,8 @@ test("sair encerra a sessão e derruba o socket aberto", async () => {
   assert.equal((await app.get("/auth/me", cookie)).status, 401);
 });
 
-test("quem usa nome e PIN continua entrando e pode completar a conta sem perder o registro", async () => {
+test("quem usa nome e PIN continua entrando e pode completar a conta sem perder o registro", async (t) => {
+  const link = catchLinks(t);
   const old = await legacyPlayer("Vovó", "4321");
   assert.equal(old.status, 200);
   const again = await app.post("/auth/login", { displayName: "Vovó", pin: "4321" });
@@ -64,6 +98,10 @@ test("quem usa nome e PIN continua entrando e pode completar a conta sem perder 
   assert.equal(wrong.body.error.code, "BAD_CREDENTIALS");
   assert.equal((await app.post("/me/credentials", { ...body, current: "4321" }, again.cookie)).status, 200);
 
+  assert.equal((await login("vovo@example.com", "nova-senha-1")).status, 401, "o e-mail ainda não foi confirmado");
+  assert.equal((await login("Vovó", "nova-senha-1")).status, 200, "ninguém fica trancado para fora");
+  const confirmed = await app.post("/auth/confirm-email", { token: tokenOf(await link("/confirmar-email")) });
+  assert.equal(confirmed.body.data.signedIn, false);
   const upgraded = await login("vovo@example.com", "nova-senha-1");
   assert.equal(upgraded.body.data.user.id, old.body.data.user.id);
   assert.equal((await login("Vovó", "4321")).status, 401, "o PIN deixa de valer");
@@ -127,4 +165,69 @@ test("sessão perto do fim é renovada junto com o cookie; vencida não entra", 
   assert.ok(expires.getTime() - soon.getTime() > 20 * 86_400_000);
   await app.prisma.session.updateMany({ where: { userId: id }, data: { expiresAt: new Date(0) } });
   assert.equal((await app.get("/auth/me", cookie)).status, 401);
+});
+
+test("link de confirmação vencido não vale; reenviar gera outro, com limite e sem revelar contas", async (t) => {
+  const link = catchLinks(t);
+  const body = { displayName: "Jana", email: "jana@example.com", password: "girassol-9" };
+  await app.post("/auth/register", body);
+  const old = tokenOf(await link("/confirmar-email"));
+  await app.prisma.emailVerification.updateMany({ data: { expiresAt: new Date(0) } });
+  assert.equal((await app.post("/auth/confirm-email", { token: old })).body.error.code, "CONFIRM_INVALID");
+
+  const known = await app.post("/auth/resend-confirmation", { email: body.email, next: "//site-ruim.com" });
+  const unknown = await app.post("/auth/resend-confirmation", { email: "nada@example.com" });
+  assert.deepEqual(known.body, unknown.body);
+  const url = await link("/confirmar-email");
+  assert.equal(url.search, "", "endereço externo é descartado");
+
+  for (let i = 0; i < 4; i += 1) await app.post("/auth/resend-confirmation", { email: body.email });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(await app.prisma.emailVerification.count({ where: { email: body.email } }), 3);
+  assert.equal((await app.post("/auth/confirm-email", { token: tokenOf(url) })).status, 200);
+});
+
+test("trocar o e-mail só vale depois de confirmar no endereço novo", async (t) => {
+  const link = catchLinks(t);
+  const { cookie, id, email, password } = await app.account("Kiko");
+  await link("/confirmar-email"); // o do cadastro
+  const reply = await app.post("/me/credentials", { current: password, email: "novo@example.com" }, cookie);
+  assert.deepEqual([reply.body.data.email, reply.body.data.pendingEmail], [email, "novo@example.com"]);
+  const token = tokenOf(await link("/confirmar-email"));
+  await app.post("/auth/confirm-email", { token });
+  assert.equal((await app.prisma.user.findUniqueOrThrow({ where: { id } })).email, "novo@example.com");
+});
+
+test("quem recebe o link de senha no e-mail prova que ele é seu; o link do admin não prova", async (t) => {
+  const link = catchLinks(t);
+  const body = { displayName: "Lia", email: "lia@example.com", password: "senha-de-outro" };
+  const id = (await app.post("/auth/register", body)).body.data.user.id;
+  const byAdmin = await app.post(`/admin/users/${id}/reset-link`, {}, await app.admin());
+  await app.post("/auth/reset", { token: byAdmin.body.data.url.split("#")[1], password: "senha-nova-1" });
+  assert.equal((await login("Lia", "senha-nova-1")).body.error.code, "EMAIL_UNVERIFIED");
+
+  await app.post("/auth/forgot", { email: body.email });
+  await app.post("/auth/reset", { token: tokenOf(await link("/redefinir-senha")), password: "senha-nova-2" });
+  assert.equal((await login("Lia", "senha-nova-2")).status, 200);
+});
+
+test("convite de acesso cria conta com e-mail; o admin pode liberar quem não consegue confirmar", async (t) => {
+  const admin = await app.admin();
+  const token = (await app.post("/admin/invites", { maxUses: 1 }, admin)).body.data.invite.token;
+  const body = { token, displayName: "Mel", email: "mel@example.com", password: "girassol-9" };
+  assert.equal((await app.post("/auth/redeem", { token, displayName: "Mel", pin: "1234" })).status, 400);
+  const redeemed = await app.post("/auth/redeem", body);
+  assert.equal(redeemed.body.data.confirmEmail, true);
+  const again = await app.post("/auth/redeem", { ...body, displayName: "Nina", email: "nina@example.com" });
+  assert.equal(again.body.error.code, "INVITE_INVALID");
+
+  await app.post(`/admin/users/${redeemed.body.data.user.id}/release`, {}, admin);
+  assert.equal((await login("Mel", "girassol-9")).status, 200);
+  const row = await app.prisma.user.findUniqueOrThrow({ where: { displayName: "Mel" } });
+  assert.equal(row.emailVerifiedAt, null, "liberar não finge que o e-mail foi confirmado");
+
+  const link = catchLinks(t);
+  await app.post("/auth/resend-confirmation", { email: "mel@example.com" });
+  const confirmed = await app.post("/auth/confirm-email", { token: tokenOf(await link("/confirmar-email")) });
+  assert.equal(confirmed.body.data.signedIn, false, "o link não abre sessão em conta já liberada");
 });

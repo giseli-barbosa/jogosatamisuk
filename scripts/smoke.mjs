@@ -121,14 +121,25 @@ async function main() {
   assert(typeof inviteToken === "string" && inviteToken.length >= 10, "token de convite inválido");
   console.log("[smoke] PASS criar convite");
 
+  const brunoName = "Bruno" + String(Date.now() % 1000000);
+  const password = "smoke-" + String(Date.now());
   const redeem = await postJson("/api/auth/redeem", {
     token: inviteToken,
-    displayName: "Bruno" + String(Date.now() % 1000000),
-    pin: "1234",
+    displayName: brunoName,
+    email: brunoName.toLowerCase() + "@example.com",
+    password,
     avatarId: "pawn-02",
   });
   assert(redeem.status === 200 && redeem.payload.ok === true, "resgate de convite falhou");
-  const brunoCookie = redeem.cookie;
+  let brunoCookie = redeem.cookie;
+  if (redeem.payload.data.confirmEmail) {
+    const blocked = await postJson("/api/auth/login", { identifier: brunoName, password });
+    assert(blocked.payload.error?.code === "EMAIL_UNVERIFIED", "conta sem e-mail confirmado conseguiu entrar");
+    const id = redeem.payload.data.user.id;
+    const released = await postJson("/api/admin/users/" + id + "/release", {}, adminCookie);
+    assert(released.status === 200, "liberar a conta pelo painel falhou");
+    brunoCookie = (await postJson("/api/auth/login", { identifier: brunoName, password })).cookie;
+  }
   assert(brunoCookie.length > 0, "cookie de sessão do Bruno ausente");
   console.log("[smoke] PASS resgate de convite");
 

@@ -1,47 +1,94 @@
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
-import net, { type AddressInfo } from "node:net";
 import { startServer } from "./helpers";
 
-// Servidor SMTP mínimo: aceita tudo e guarda a mensagem recebida.
-let message = "";
-const smtp = net.createServer((socket) => {
-  let inData = false;
-  socket.write("220 teste\r\n");
-  socket.on("data", (chunk) => {
-    const text = chunk.toString();
-    if (inData) {
-      message += text;
-      if (message.endsWith("\r\n.\r\n")) {
-        inData = false;
-        socket.write("250 ok\r\n");
-      }
-    } else if (text.startsWith("DATA")) {
-      inData = true;
-      socket.write("354 envie\r\n");
-    } else {
-      socket.write(text.startsWith("QUIT") ? "221 tchau\r\n" : "250 ok\r\n");
-    }
-  });
-});
+interface Sent {
+  auth: string | null;
+  key: string | null;
+  mail: { from: string; to: string[]; subject: string; text: string; html: string };
+}
+
+// Resend simulado: nenhuma chamada sai da máquina; o resto do fetch continua de verdade.
+const accept = () => Response.json({ id: "teste" });
+const realFetch = globalThis.fetch;
+let sent: Sent[] = [];
+let answer: () => Response | Promise<Response> = accept;
+globalThis.fetch = async (input, init) => {
+  if (!String(input).startsWith("https://api.resend.com/")) return realFetch(input, init);
+  assert.equal(String(input), "https://api.resend.com/emails");
+  const headers = new Headers(init?.headers);
+  sent.push({ auth: headers.get("authorization"), key: headers.get("idempotency-key"), mail: JSON.parse(String(init?.body)) });
+  return answer();
+};
 
 let app: Awaited<ReturnType<typeof startServer>>;
-before(async () => {
-  await new Promise<void>((resolve) => smtp.listen(0, "127.0.0.1", resolve));
-  const port = String((smtp.address() as AddressInfo).port);
-  app = await startServer({ SMTP_HOST: "127.0.0.1", SMTP_PORT: port, MAIL_FROM: "jogos@example.com" });
-});
+before(async () => { app = await startServer({ RESEND_API_KEY: "re_teste" }); });
+afterEach(() => { sent = []; answer = accept; });
 after(async () => {
   await app.stop();
-  smtp.close();
+  globalThis.fetch = realFetch;
 });
 
-test("com SMTP configurado, a recuperação envia o link por e-mail", async () => {
-  const { email } = await app.account("Joana");
-  const reply = await app.post("/auth/forgot", { email });
-  assert.equal(reply.body.data.emailEnabled, true);
-  while (!message.endsWith("\r\n.\r\n")) await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.match(message, /To: joana@example\.com/);
-  // Desfaz as quebras do quoted-printable antes de procurar o link.
-  assert.match(message.replace(/=\r\n/g, ""), /\/redefinir-senha#[\w-]{43}/);
+async function received(to: string, subject: RegExp): Promise<Sent> {
+  for (let i = 0; i < 300; i += 1) {
+    const found = sent.find(({ mail }) => mail.to.includes(to) && subject.test(mail.subject));
+    if (found) return found;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("nenhum e-mail " + subject + " para " + to);
+}
+
+const signUp = (displayName: string, email: string) =>
+  app.post("/auth/register", { displayName, email, password: "girassol-9" });
+
+test("com a chave, o cadastro envia a confirmação e, depois de confirmar, as boas-vindas", async () => {
+  const email = "joana@example.com";
+  const reply = await signUp("Joana <b>", email);
+  assert.deepEqual([reply.body.data.confirmEmail, reply.body.data.emailSent], [true, true]);
+  const { auth, mail } = await received(email, /Confirme seu e-mail/);
+  assert.equal(auth, "Bearer re_teste");
+  assert.equal(mail.from, "Jogos entre amigos <noreply@jogos.atamis.uk>", "remetente padrão");
+  assert.match(mail.html, /Joana &lt;b&gt;/, "o nome é escapado no HTML");
+  assert.match(mail.text, /24 horas/);
+  const token = /\/confirmar-email#([\w-]{43})/.exec(mail.text)![1];
+  assert.ok(mail.html.includes(token));
+  assert.equal((await app.post("/auth/confirm-email", { token })).body.data.signedIn, true);
+  await received(email, /Boas-vindas/);
+});
+
+test("com a chave, a recuperação envia o link e a troca de senha é avisada", async () => {
+  const { email } = await app.account("Karen");
+  assert.equal((await app.post("/auth/forgot", { email })).body.data.emailEnabled, true);
+  const { mail } = await received(email, /Redefinir a senha/);
+  const token = /\/redefinir-senha#([\w-]{43})/.exec(mail.text)![1];
+  assert.equal((await app.post("/auth/reset", { token, password: "outra-senha-1" })).status, 200);
+  await received(email, /Sua senha foi alterada/);
+});
+
+test("falha passageira é repetida uma vez, com a mesma chave de idempotência", async () => {
+  let calls = 0;
+  answer = () => {
+    calls += 1;
+    if (calls === 1) throw new TypeError("fetch failed");
+    return accept();
+  };
+  assert.equal((await signUp("Leo", "leo@example.com")).body.data.emailSent, true);
+  assert.equal(sent.length, 2);
+  assert.ok(sent[0].key);
+  assert.equal(sent[0].key, sent[1].key);
+});
+
+test("recusa definitiva não é repetida; a conta fica criada, a resposta avisa e a chave não vai ao log", async (t) => {
+  const log = t.mock.method(console, "error", () => undefined);
+  answer = () => Response.json({ name: "validation_error", message: "domain is not verified" }, { status: 403 });
+  const reply = await signUp("Mia", "mia@example.com");
+  assert.deepEqual([reply.status, reply.body.data.confirmEmail, reply.body.data.emailSent], [200, true, false]);
+  assert.equal(sent.length, 1);
+  const logged = log.mock.calls.flatMap((call) => call.arguments).map(String).join(" ");
+  assert.match(logged, /403 validation_error domain is not verified/);
+  assert.doesNotMatch(logged, /re_teste/);
+});
+
+test("o painel sabe que o envio está ligado", async () => {
+  assert.equal((await app.get("/admin/overview", await app.admin())).body.data.emailEnabled, true);
 });

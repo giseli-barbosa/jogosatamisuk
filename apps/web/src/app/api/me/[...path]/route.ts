@@ -6,4 +6,4 @@ export const dynamic = "force-dynamic";
 
 const proxy = makeProxy("me");
 
-export { proxy as GET };
+export { proxy as GET, proxy as POST };

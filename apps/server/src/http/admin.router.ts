@@ -6,6 +6,7 @@ import { config } from "../config";
 import * as invites from "../services/invite.service";
 import { revokeUserSessions } from "../services/auth.service";
 import { ADMIN_RESET_MINUTES, createResetLink, isMasterAccount } from "../services/account.service";
+import { mailEnabled } from "../services/mail.service";
 import { disconnectUser, getIo } from "../realtime/hub";
 import { rooms } from "../realtime/rooms/RoomManager";
 import { fail, requireAdmin, requireSession, wrap, type AuthedRequest } from "./common";
@@ -28,7 +29,7 @@ adminRouter.get(
       prisma.user.count(),
       prisma.match.count({ where: { startedAt: { gte: since } } }),
     ]);
-    res.json({ ok: true, data: { users, openRooms: rooms.count(), matchesToday } });
+    res.json({ ok: true, data: { users, openRooms: rooms.count(), matchesToday, emailEnabled: mailEnabled() } });
   })
 );
 
@@ -78,6 +79,8 @@ adminRouter.get(
           id: true,
           displayName: true,
           email: true,
+          emailVerifiedAt: true,
+          mustVerifyEmail: true,
           role: true,
           isActive: true,
           createdAt: true,
@@ -125,6 +128,16 @@ adminRouter.post(
     if (!parsed.success) return fail(res, 400, "INVALID_BODY");
     await prisma.user.update({ where: { id: req.params.id }, data: { role: parsed.data.role } });
     res.json({ ok: true, data: { role: parsed.data.role } });
+  })
+);
+
+/** Para quem não consegue receber o link: libera a entrada sem marcar o e-mail como confirmado. */
+adminRouter.post(
+  "/users/:id/release",
+  targetUser,
+  wrap(async (req, res) => {
+    await prisma.user.update({ where: { id: req.params.id }, data: { mustVerifyEmail: false } });
+    res.json({ ok: true, data: { released: true } });
   })
 );
 

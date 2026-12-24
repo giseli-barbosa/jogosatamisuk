@@ -11,7 +11,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const next = safeNext((await searchParams).next);
   if (await getSessionUser()) redirect(next);
   return (
-    <AuthShell title="Sentar à mesa" hint="Entrou por convite? Use o seu nome e o PIN de sempre.">
+    <AuthShell title="Sentar à mesa" hint="Joga com nome e PIN? Eles continuam valendo.">
       <LoginForm next={next} />
     </AuthShell>
   );

@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { login } from "@/lib/api";
+import { ApiError, login } from "@/lib/api";
 import { errorText } from "@/lib/messages";
 import { withNext } from "@/lib/next";
 import { closeSocket } from "@/lib/socket";
 import { Field, Notice } from "@/components/ui/Form";
+import ConfirmPending from "./ConfirmPending";
 
 export default function LoginForm({ next }: { next: string }) {
   const router = useRouter();
@@ -16,6 +17,7 @@ export default function LoginForm({ next }: { next: string }) {
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [unconfirmed, setUnconfirmed] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -28,9 +30,15 @@ export default function LoginForm({ next }: { next: string }) {
       router.replace(next);
       router.refresh();
     } catch (err) {
-      setError(errorText(err));
+      if (err instanceof ApiError && err.code === "EMAIL_UNVERIFIED") setUnconfirmed(true);
+      else setError(errorText(err));
       setPending(false);
     }
+  }
+
+  if (unconfirmed) {
+    const id = identifier.trim();
+    return <ConfirmPending email={id.includes("@") ? id : ""} next={next} />;
   }
 
   return (
