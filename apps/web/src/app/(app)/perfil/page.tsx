@@ -3,7 +3,17 @@
 
 import { useEffect, useState } from "react";
 import { GAME_META, type PublicUser } from "@jogos/shared";
-import { getAchievements, getHistory, getMe, type AchievementRow, type HistoryRow } from "@/lib/api";
+import {
+  getAccount,
+  getAchievements,
+  getHistory,
+  getMe,
+  getMyRanking,
+  type Account,
+  type AchievementRow,
+  type HistoryRow,
+} from "@/lib/api";
+import AccountForms from "./AccountForms";
 
 const TIER_STYLES: Record<string, string> = {
   BRONZE: "bg-brass-500/15 text-brass-500 border-brass-500/40",
@@ -28,6 +38,8 @@ export default function PerfilPage() {
   const [user, setUser] = useState<PublicUser | null>(null);
   const [achievements, setAchievements] = useState<AchievementRow[]>([]);
   const [history, setHistory] = useState<HistoryRow[]>([]);
+  const [account, setAccount] = useState<Account | null>(null);
+  const [ranking, setRanking] = useState<Awaited<ReturnType<typeof getMyRanking>>>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -35,12 +47,14 @@ export default function PerfilPage() {
     let alive = true;
     setLoading(true);
     setError("");
-    Promise.all([getMe(), getAchievements(), getHistory()])
-      .then(([me, ach, hist]) => {
+    Promise.all([getMe(), getAchievements(), getHistory(), getAccount(), getMyRanking()])
+      .then(([me, ach, hist, acc, rank]) => {
         if (!alive) return;
         setUser(me);
         setAchievements(ach);
         setHistory(hist);
+        setAccount(acc);
+        setRanking(rank);
         setLoading(false);
       })
       .catch(() => {
@@ -80,6 +94,27 @@ export default function PerfilPage() {
 
       {!loading && (
         <>
+          <section className="mt-8" aria-label="Meu ranking">
+            <h2 className="font-display text-lg font-bold text-ivory-50">Meu ranking</h2>
+            {ranking ? (
+              <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[
+                  ["Posição", `${ranking.position}º de ${ranking.total}`],
+                  ["Vitórias", ranking.wins],
+                  ["Partidas", ranking.matches],
+                  ["Pontos", ranking.points],
+                ].map(([label, value]) => (
+                  <div key={label} className="card-wood p-3">
+                    <dt className="text-xs text-felt-500">{label}</dt>
+                    <dd className="mt-1 text-lg font-bold text-felt-700">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="mt-2 text-sm text-ivory-100/70">Termine uma partida para entrar no ranking.</p>
+            )}
+          </section>
+
           <section className="mt-8" aria-label="Medalhas">
             <h2 className="font-display text-lg font-bold text-ivory-50">Medalhas</h2>
             {achievements.length === 0 ? (
@@ -133,6 +168,8 @@ export default function PerfilPage() {
               </ul>
             )}
           </section>
+
+          {user && account && <AccountForms user={user} account={account} onChange={setAccount} onRename={setUser} />}
         </>
       )}
     </main>

@@ -4,18 +4,16 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { getMe, ApiError } from "@/lib/api";
+import { getMe } from "@/lib/api";
 import { GAME_META, GAME_SLUGS } from "@jogos/shared";
 
-function extractToken(raw: string): string | null {
-  let value = raw.trim();
-  if (value.length === 0) return null;
-  const marker = "/convite/";
-  const idx = value.indexOf(marker);
-  if (idx >= 0) value = value.slice(idx + marker.length);
-  value = value.split("?")[0].split("#")[0].replace(/\/+$/, "");
-  if (!/^[A-Za-z0-9_-]{10,64}$/.test(value)) return null;
-  return value;
+/** Aceita o link ou o código, tanto de uma sala (6 caracteres) quanto de um convite de acesso. */
+function destinationFor(raw: string): string | null {
+  const value = raw.trim();
+  const room = /(?:^|\/(?:entrar|sala)\/)([A-HJ-NP-Z2-9]{6})\/?(\?assistir=1)?$/i.exec(value);
+  if (room) return "/entrar/" + room[1].toUpperCase() + (room[2] ?? "");
+  const invite = /(?:^|\/convite\/)([A-Za-z0-9_-]{10,64})\/?(?:[?#].*)?$/.exec(value);
+  return invite ? "/convite/" + invite[1] : null;
 }
 
 export default function HomePage() {
@@ -46,12 +44,12 @@ export default function HomePage() {
   function handleInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    const token = extractToken(inviteInput);
-    if (!token) {
-      setError("Cole o link completo do convite ou o código recebido.");
+    const destination = destinationFor(inviteInput);
+    if (!destination) {
+      setError("Digite o código de 6 caracteres da sala ou cole o link do convite.");
       return;
     }
-    router.push(`/convite/${token}`);
+    router.push(destination);
   }
 
   if (checking) {
@@ -75,7 +73,7 @@ export default function HomePage() {
           Jogos entre amigos
         </h1>
         <p className="mt-3 text-center text-sm text-felt-500">
-          Forca, Stop e Memória em tempo real, só para quem foi convidado.
+          Forca, Stop e Memória em tempo real, com os seus amigos.
         </p>
 
         <div className="mt-6 grid grid-cols-3 gap-2">
@@ -96,7 +94,13 @@ export default function HomePage() {
           href="/login"
           className="btn-felt mt-6 block w-full text-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brass-500"
         >
-          Já tenho conta — entrar
+          Entrar
+        </Link>
+        <Link
+          href="/cadastro"
+          className="mt-2 block w-full rounded-xl border border-felt-700/40 px-4 py-2.5 text-center text-sm font-semibold text-felt-700 transition hover:bg-ivory-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brass-500"
+        >
+          Criar conta
         </Link>
 
         <div className="my-6 flex items-center gap-3 text-xs text-felt-500">
@@ -107,12 +111,12 @@ export default function HomePage() {
 
         <form onSubmit={handleInvite} className="space-y-3">
           <label htmlFor="invite" className="block text-xs font-semibold text-felt-500">
-            Link ou código do convite
+            Código da sala ou link do convite
           </label>
           <input
             id="invite"
             className="input-wood"
-            placeholder="https://jogos.atamis.uk/convite/…"
+            placeholder="Ex.: K7M2QX"
             value={inviteInput}
             onChange={(event) => setInviteInput(event.target.value)}
             autoComplete="off"
@@ -133,9 +137,6 @@ export default function HomePage() {
           </button>
         </form>
 
-        <p className="mt-6 text-center text-[11px] text-felt-500">
-          Sem convite? Peça um link ao anfitrião da mesa.
-        </p>
       </div>
     </main>
   );

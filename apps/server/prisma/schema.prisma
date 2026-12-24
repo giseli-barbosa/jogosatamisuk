@@ -15,6 +15,8 @@ model User {
   avatarId       String    @default("pawn-01")
   role           String    @default("PLAYER")
   pinHash        String?
+  email          String?   @unique
+  passwordHash   String?
   isActive       Boolean   @default(true)
   createdAt      DateTime  @default(now())
   lastSeenAt     DateTime?
@@ -28,6 +30,7 @@ model User {
   roundScores    RoundScore[]
   achievements   UserAchievement[]
   hostedMatches  Match[]   @relation("MatchHost")
+  passwordResets PasswordReset[]
 
   @@index([role])
 }
@@ -41,6 +44,19 @@ model Session {
   createdAt DateTime  @default(now())
   expiresAt DateTime
   revokedAt DateTime?
+
+  @@index([userId])
+}
+
+// Guarda só o hash do token; o link com o token é entregue uma única vez.
+model PasswordReset {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  usedAt    DateTime?
 
   @@index([userId])
 }

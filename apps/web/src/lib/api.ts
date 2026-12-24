@@ -1,5 +1,5 @@
 // apps/web/src/lib/api.ts
-import type { PublicUser, GameSlug } from "@jogos/shared";
+import type { PublicUser, GameSlug, RoomPhase } from "@jogos/shared";
 
 export class ApiError extends Error {
   code: string;
@@ -26,10 +26,52 @@ export interface Invite {
 export interface AdminUser {
   id: string;
   displayName: string;
+  email: string | null;
+  isMaster: boolean;
   role: "ADMIN" | "PLAYER";
   isActive: boolean;
   createdAt: string;
   lastSeenAt: string | null;
+}
+
+export interface AdminRoom {
+  code: string;
+  gameSlug: GameSlug;
+  phase: RoomPhase;
+  seatsMax: number;
+  createdAt: string;
+  hostName: string | null;
+  players: { userId: string; displayName: string; connected: boolean }[];
+  spectators: { userId: string; displayName: string }[];
+}
+
+export interface AdminMatch {
+  id: string;
+  roomCode: string;
+  gameSlug: GameSlug;
+  status: "RUNNING" | "FINISHED" | "ABORTED";
+  roundsTotal: number;
+  startedAt: string;
+  endedAt: string | null;
+  host: { displayName: string };
+  players: {
+    finalScore: number;
+    placement: number;
+    isWinner: boolean;
+    user: { id: string; displayName: string };
+  }[];
+}
+
+export interface AdminOverview {
+  users: number;
+  openRooms: number;
+  matchesToday: number;
+}
+
+export interface Account {
+  email: string | null;
+  hasPassword: boolean;
+  isMaster: boolean;
 }
 
 export interface RankingRow {
@@ -107,9 +149,47 @@ export function apiPost<T>(path: string, body?: unknown): Promise<T> {
   return request<T>("POST", path, body ?? {});
 }
 
-export async function login(displayName: string, pin: string): Promise<PublicUser> {
-  const data = await apiPost<{ user: PublicUser }>("auth/login", { displayName, pin });
+/** Aceita e-mail ou nome, com senha ou PIN. */
+export async function login(identifier: string, password: string): Promise<PublicUser> {
+  const data = await apiPost<{ user: PublicUser }>("auth/login", { identifier, password });
   return data.user;
+}
+
+export async function register(input: {
+  displayName: string;
+  email: string;
+  password: string;
+}): Promise<PublicUser> {
+  const data = await apiPost<{ user: PublicUser }>("auth/register", input);
+  return data.user;
+}
+
+export function forgotPassword(email: string): Promise<{ emailEnabled: boolean }> {
+  return apiPost("auth/forgot", { email });
+}
+
+export async function resetPassword(token: string, password: string): Promise<void> {
+  await apiPost("auth/reset", { token, password });
+}
+
+export async function getAccount(): Promise<Account> {
+  return (await apiGet<{ account: Account }>("me/account")).account;
+}
+
+export async function updateName(displayName: string): Promise<PublicUser> {
+  return (await apiPost<{ user: PublicUser }>("me/profile", { displayName })).user;
+}
+
+export async function updateCredentials(input: {
+  current: string;
+  email?: string;
+  password?: string;
+}): Promise<void> {
+  await apiPost("me/credentials", input);
+}
+
+export async function getMyRanking(): Promise<(RankingRow & { position: number; total: number }) | null> {
+  return (await apiGet<{ mine: (RankingRow & { position: number; total: number }) | null }>("me/ranking")).mine;
 }
 
 export async function redeemInvite(input: {
@@ -153,9 +233,38 @@ export async function revokeInvite(id: string): Promise<void> {
   await apiPost<Record<string, never>>(`admin/invites/${id}/revoke`);
 }
 
-export async function listUsers(): Promise<AdminUser[]> {
-  const data = await apiGet<{ users: AdminUser[] }>("admin/users");
-  return data.users;
+export function listUsers(query = ""): Promise<{ users: AdminUser[]; total: number }> {
+  return apiGet("admin/users" + (query ? "?q=" + encodeURIComponent(query) : ""));
+}
+
+export async function setUserActive(id: string, isActive: boolean): Promise<void> {
+  await apiPost(`admin/users/${id}/status`, { isActive });
+}
+
+export async function setUserRole(id: string, role: AdminUser["role"]): Promise<void> {
+  await apiPost(`admin/users/${id}/role`, { role });
+}
+
+export function createUserResetLink(id: string): Promise<{ url: string; expiresAt: string }> {
+  return apiPost(`admin/users/${id}/reset-link`);
+}
+
+export function getOverview(): Promise<AdminOverview> {
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  return apiGet("admin/overview?since=" + encodeURIComponent(midnight.toISOString()));
+}
+
+export async function listRooms(): Promise<AdminRoom[]> {
+  return (await apiGet<{ rooms: AdminRoom[] }>("admin/rooms")).rooms;
+}
+
+export async function closeRoom(code: string): Promise<void> {
+  await apiPost(`admin/rooms/${code}/close`);
+}
+
+export async function listMatches(): Promise<AdminMatch[]> {
+  return (await apiGet<{ matches: AdminMatch[] }>("admin/matches")).matches;
 }
 
 export async function getRanking(game?: GameSlug): Promise<RankingRow[]> {

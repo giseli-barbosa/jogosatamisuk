@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { prisma } from "../db/client";
 import { hashPin, createSession } from "./auth.service";
+import { displayNameSchema, isReservedName } from "./account.service";
 
 export interface CreateInviteInput {
   label?: string;
@@ -50,10 +51,10 @@ export async function redeemInvite(input: RedeemInviteInput, userAgent?: string)
   const invite = await prisma.invite.findUnique({ where: { token: input.token } });
   if (!invite) throw serviceError("INVITE_INVALID", "Convite inválido, expirado ou esgotado");
 
-  const name = input.displayName.trim();
-  if (name.length < 2 || name.length > 24) {
-    throw serviceError("BAD_NAME", "Nome deve ter de 2 a 24 caracteres");
-  }
+  const parsedName = displayNameSchema.safeParse(input.displayName);
+  if (!parsedName.success) throw serviceError("BAD_NAME", "Nome deve ter de 2 a 24 caracteres, sem @");
+  const name = parsedName.data;
+  if (isReservedName(name)) throw serviceError("NAME_TAKEN", "Este nome já está em uso");
   if (input.pin.length < 4 || input.pin.length > 12) {
     throw serviceError("BAD_PIN", "PIN deve ter de 4 a 12 caracteres");
   }

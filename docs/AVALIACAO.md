@@ -39,7 +39,7 @@ Ordem sugerida.
 
 | # | Problema | Proposta | Precisa de decisão? |
 |---|---|---|---|
-| 1 | Resposta com letra errada pontua se ninguém contestar | recusar automaticamente, ignorando acentos | sim: é regra da casa? |
+| 1 | Resposta com letra errada pontua se ninguém contestar | manter: só cai por contestação | decidido: é regra da casa, sem checagem automática |
 | 2 | Empate dá vitória a um só (o ranking mostra vitórias com 0 ponto) | vitória partilhada; sem vencedor se todos zerarem | sim |
 | 3 | STOP pode ser apertado com tudo em branco | exigir todas as categorias preenchidas | sim |
 | 4 | Dependências com falhas conhecidas (`next`, `zod`, `prisma`) | atualizar em tarefa própria, com os testes | não |

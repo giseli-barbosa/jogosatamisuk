@@ -11,6 +11,7 @@ import {
   type RoomThemeId,
 } from "@jogos/shared";
 import { config } from "../../config";
+import { userChannel } from "../hub";
 import { matchService } from "../../services/match.service";
 import { Room } from "./Room";
 
@@ -181,6 +182,46 @@ class RoomManager {
       this.broadcastLobby(io, room);
       this.scheduleRemoval(io, room, userId, "spectator");
     }
+  }
+
+  /** Tira a pessoa da sala em que estiver (saída, desativação da conta). */
+  leave(io: Server, userId: string): void {
+    const room = this.roomOf(userId);
+    if (!room) return;
+    const wasSeated = room.isSeated(userId);
+    this.cancelPendingRemoval(userId);
+    room.removeParticipant(userId);
+    io.in(userChannel(userId)).socketsLeave(room.ioRoom);
+    io.to(room.ioRoom).emit(S2C.PRESENCE_UPDATED, { userId, connected: false, removed: true });
+    this.broadcastLobby(io, room);
+    if (wasSeated && room.match) matchService.onSeatRemoved(io, room, userId);
+  }
+
+  /** Atualiza o nome de quem já está conectado, sem precisar reconectar. */
+  async renameUser(io: Server, userId: string, displayName: string): Promise<void> {
+    const sockets = await io.in(userChannel(userId)).fetchSockets();
+    for (const socket of sockets) socket.data.user.displayName = displayName;
+    const room = this.roomOf(userId);
+    if (!room) return;
+    const entry = room.seats.get(userId) ?? room.spectators.get(userId);
+    if (entry) entry.displayName = displayName;
+    this.broadcastLobby(io, room);
+  }
+
+  /** Encerra a sala à força. A partida em andamento fica registrada como interrompida. */
+  async close(io: Server, code: string, reason: string): Promise<boolean> {
+    const room = this.rooms.get(code);
+    if (!room) return false;
+    this.removeRoom(code, reason);
+    try {
+      await matchService.endMatch(io, room, "ABORTED");
+    } catch (error) {
+      console.error("[jogos] falha ao encerrar a partida da sala " + code + ":", error);
+    }
+    room.clearTimers();
+    io.to(room.ioRoom).emit(S2C.ROOM_CLOSED, { reason });
+    io.in(room.ioRoom).socketsLeave(room.ioRoom);
+    return true;
   }
 
   removeRoom(code: string, reason: string): void {

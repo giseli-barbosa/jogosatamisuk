@@ -24,6 +24,7 @@
     "typecheck:web": "tsc -p apps/web/tsconfig.json --noEmit",
     "db:generate": "npm run db:generate -w apps/server",
     "db:migrate": "npm run db:migrate -w apps/server",
+    "db:deploy": "npm run db:deploy -w apps/server",
     "db:push": "npm run db:push -w apps/server",
     "db:seed": "npm run db:seed -w apps/server",
     "db:studio": "npm run db:studio -w apps/server",

@@ -8,7 +8,8 @@ export const SESSION_COOKIE_NAME = "jogos_session";
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const KEY_LENGTH = 64;
 const DAY_MS = 86_400_000;
-const RENEW_WINDOW_MS = 7 * DAY_MS;
+// Renova na segunda metade da validade, no máximo a 7 dias do fim.
+const RENEW_WINDOW_MS = Math.min(7, config.TOKEN_TTL_DAYS / 2) * DAY_MS;
 const MAX_TOKEN_LENGTH = 512;
 const MAX_USER_AGENT_LENGTH = 200;
 
@@ -76,20 +77,27 @@ export async function sessionByToken(token?: string) {
   return session;
 }
 
-export async function revokeToken(token?: string): Promise<void> {
-  if (!token || token.length > MAX_TOKEN_LENGTH) return;
+/** Encerra a sessão do token e devolve o id dela, para derrubar os sockets abertos. */
+export async function revokeToken(token?: string): Promise<string | null> {
+  if (!token || token.length > MAX_TOKEN_LENGTH) return null;
+  const session = await prisma.session.findUnique({ where: { tokenHash: hashToken(token) } });
+  if (!session) return null;
   await prisma.session.updateMany({
-    where: { tokenHash: hashToken(token), revokedAt: null },
+    where: { id: session.id, revokedAt: null },
     data: { revokedAt: new Date() },
   });
+  return session.id;
 }
 
-export async function revokeUserSessions(userId: string): Promise<number> {
-  const result = await prisma.session.updateMany({
-    where: { userId, revokedAt: null },
-    data: { revokedAt: new Date() },
+/** Encerra as sessões do usuário (menos a indicada) e devolve os ids encerrados. */
+export async function revokeUserSessions(userId: string, exceptSessionId?: string): Promise<string[]> {
+  const sessions = await prisma.session.findMany({
+    where: { userId, revokedAt: null, id: exceptSessionId ? { not: exceptSessionId } : undefined },
+    select: { id: true },
   });
-  return result.count;
+  const ids = sessions.map((session) => session.id);
+  await prisma.session.updateMany({ where: { id: { in: ids } }, data: { revokedAt: new Date() } });
+  return ids;
 }
 
 export async function pruneExpiredSessions(): Promise<number> {

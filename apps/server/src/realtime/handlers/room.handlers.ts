@@ -105,20 +105,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
   socket.on(C2S.ROOM_LEAVE, (payload: unknown, ack?: (response: unknown) => void) => {
     const parsed = roomLeaveSchema.safeParse(payload ?? {});
     if (!parsed.success) return ack?.(fail("INVALID_BODY"));
-    const room = rooms.roomOf(user.id);
-    if (room) {
-      const wasSeated = room.isSeated(user.id);
-      rooms.cancelPendingRemoval(user.id);
-      room.removeParticipant(user.id);
-      socket.leave(room.ioRoom);
-      io.to(room.ioRoom).emit(S2C.PRESENCE_UPDATED, {
-        userId: user.id,
-        connected: false,
-        removed: true,
-      });
-      rooms.broadcastLobby(io, room);
-      if (wasSeated && room.match) matchService.onSeatRemoved(io, room, user.id);
-    }
+    rooms.leave(io, user.id);
     ack?.(ok({ left: true }));
   });
 

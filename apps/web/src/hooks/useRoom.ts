@@ -55,7 +55,7 @@ export interface UseRoomResult {
   actions: RoomActions;
 }
 
-export function useRoom(code: string): UseRoomResult {
+export function useRoom(code: string, asSpectator = false): UseRoomResult {
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
   const [role, setRole] = useState<RoomRole | null>(null);
   const [canStart, setCanStart] = useState(false);
@@ -99,7 +99,7 @@ export function useRoom(code: string): UseRoomResult {
 
   const join = useCallback(() => {
     if (closedRef.current) return;
-    void emit(C2S.ROOM_JOIN, { roomCode: code }).then((ack) => {
+    void emit(C2S.ROOM_JOIN, { roomCode: code, asSpectator }).then((ack) => {
       if (ack.ok) {
         const data = ack.data as { room: RoomSnapshot; role?: RoomRole };
         joinedRef.current = true;
@@ -112,7 +112,7 @@ export function useRoom(code: string): UseRoomResult {
         setLoading(false);
       }
     });
-  }, [code, emit]);
+  }, [code, asSpectator, emit]);
 
   useEffect(() => {
     const socket = getSocket();
@@ -127,8 +127,10 @@ export function useRoom(code: string): UseRoomResult {
       setConnected(true);
       join();
     };
-    const onDisconnect = () => {
+    const onDisconnect = (reason: string) => {
       setConnected(false);
+      // O servidor só derruba o socket quando a sessão acaba (saída, conta desativada, senha trocada).
+      if (reason === "io server disconnect") onClosed({ reason: "SESSION_ENDED" });
     };
     const onLobby = (payload: LobbyUpdatedPayload) => {
       setCanStart(payload.canStart);
@@ -222,7 +224,8 @@ export function useRoom(code: string): UseRoomResult {
     socket.on(S2C.ERROR, onError);
     socket.on(S2C.REACTION_NEW, onReaction);
 
-    join();
+    // Sem conexão ainda, quem entra na sala é o onConnect.
+    if (socket.connected) join();
 
     return () => {
       socket.off("connect", onConnect);
