@@ -1,9 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import type { PublicUser } from "@jogos/shared";
-import { updateCredentials, updateName, type Account } from "@/lib/api";
+import { resendConfirmation, updateCredentials, updateName, type Account } from "@/lib/api";
 import { errorText } from "@/lib/messages";
 import { Field, Notice } from "@/components/ui/Form";
 
@@ -11,14 +11,13 @@ function useSubmit() {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
-  async function submit(event: FormEvent, action: () => Promise<void>, success: string) {
+  async function submit(event: { preventDefault: () => void }, action: () => Promise<string>) {
     event.preventDefault();
     if (pending) return;
     setPending(true);
     setMessage(null);
     try {
-      await action();
-      setMessage({ text: success, error: false });
+      setMessage({ text: await action(), error: false });
     } catch (err) {
       setMessage({ text: errorText(err), error: true });
     } finally {
@@ -50,17 +49,33 @@ export default function AccountForms({ user, account, onChange, onRename }: {
   async function saveName() {
     onRename(await updateName(displayName.trim()));
     router.refresh();
+    return "Nome atualizado.";
+  }
+
+  async function confirmCurrent() {
+    await resendConfirmation(account.email as string, "/perfil");
+    return `Se ainda faltar confirmar, um link chega em ${account.email}. Dá para pedir até 3 por hora.`;
   }
 
   async function saveAccess() {
-    await updateCredentials({
+    const saved = await updateCredentials({
       current,
       email: emailChanged ? newEmail : undefined,
       password: password || undefined,
     });
-    onChange({ ...account, email: newEmail || null, hasPassword: account.hasPassword || password !== "" });
+    onChange({
+      ...account,
+      email: saved.email,
+      emailVerified: account.emailVerified && saved.email === account.email,
+      hasPassword: saved.hasPassword,
+    });
     setPassword("");
     setCurrent("");
+    if (!saved.pendingEmail) return "Dados de acesso atualizados.";
+    setEmail(saved.email ?? "");
+    return saved.emailSent
+      ? `Enviamos um link para ${saved.pendingEmail}. O novo e-mail passa a valer quando você confirmar.`
+      : "O e-mail não mudou: não conseguimos enviar a confirmação. Tente de novo daqui a pouco.";
   }
 
   return (
@@ -69,7 +84,7 @@ export default function AccountForms({ user, account, onChange, onRename }: {
       <div className="mt-3 grid items-start gap-3 sm:grid-cols-2">
         <form
           className="card-wood space-y-3 p-4"
-          onSubmit={(event) => name.submit(event, saveName, "Nome atualizado.")}
+          onSubmit={(event) => name.submit(event, saveName)}
         >
           <Field
             id="displayName"
@@ -95,7 +110,7 @@ export default function AccountForms({ user, account, onChange, onRename }: {
 
         <form
           className="card-wood space-y-3 p-4"
-          onSubmit={(event) => access.submit(event, saveAccess, "Dados de acesso atualizados.")}
+          onSubmit={(event) => access.submit(event, saveAccess)}
         >
           {!account.hasPassword && (
             <Notice>
@@ -109,11 +124,22 @@ export default function AccountForms({ user, account, onChange, onRename }: {
             type="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
+            hint={account.email && !account.emailVerified ? "Este e-mail ainda não foi confirmado." : undefined}
             required={account.email !== null || !account.hasPassword}
             maxLength={254}
             autoComplete="email"
             disabled={access.pending}
           />
+          {account.email && !account.emailVerified && !emailChanged && (
+            <button
+              type="button"
+              className="text-xs text-felt-500 underline hover:text-felt-700"
+              disabled={access.pending}
+              onClick={(event) => access.submit(event, confirmCurrent)}
+            >
+              Receber o link de confirmação
+            </button>
+          )}
           <Field
             id="newPassword"
             label="Nova senha"

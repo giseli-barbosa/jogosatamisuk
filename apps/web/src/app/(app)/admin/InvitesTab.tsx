@@ -103,7 +103,7 @@ export default function InvitesTab() {
           <form onSubmit={handleCreate} className="card-wood p-5" aria-label="Criar convite">
             <h2 className="font-display text-base font-bold text-felt-700">Novo convite</h2>
             <p className="mt-1 text-xs text-felt-500">
-              Dá acesso ao site com nome e PIN, sem e-mail. Para chamar para uma mesa, use o link da própria sala.
+              A pessoa cria a conta com e-mail e senha e confirma o e-mail para entrar. Para chamar para uma mesa, use o link da própria sala.
             </p>
             <div className="mt-3 grid gap-3 sm:grid-cols-4">
               <label className="text-xs font-semibold text-felt-500 sm:col-span-2">

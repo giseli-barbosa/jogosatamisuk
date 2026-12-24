@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { createUserResetLink, listUsers, setUserActive, setUserRole, type AdminUser } from "@/lib/api";
+import { createUserResetLink, listUsers, releaseUser, setUserActive, setUserRole, type AdminUser } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { errorText } from "@/lib/messages";
 import ConfirmButton from "@/components/ui/ConfirmButton";
@@ -80,15 +80,27 @@ export default function UsersTab() {
               <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-felt-700">
                 {user.displayName}
                 {user.role === "ADMIN" && <span className={tagClass}>{user.isMaster ? "admin principal" : "admin"}</span>}
+                {user.mustVerifyEmail && <span className={tagClass}>aguardando confirmação</span>}
                 {!user.isActive && <span className={tagClass}>desativado</span>}
               </p>
-              <p className="mt-1 break-all text-xs text-felt-500">{user.email ?? "sem e-mail (nome e PIN)"}</p>
+              <p className="mt-1 break-all text-xs text-felt-500">
+                {user.email ?? "sem e-mail (nome e PIN)"}
+                {user.email && (user.emailVerifiedAt ? " · confirmado" : " · não confirmado")}
+              </p>
               <p className="text-xs text-felt-500">
                 Desde {formatDateTime(user.createdAt)} · último acesso {formatDateTime(user.lastSeenAt)}
               </p>
             </div>
             {!user.isMaster && (
               <div className="flex flex-wrap gap-2">
+                {user.mustVerifyEmail && (
+                  <ConfirmButton
+                    label="Liberar entrada"
+                    confirmLabel="Liberar sem confirmar o e-mail?"
+                    disabled={busy}
+                    onConfirm={() => run(() => releaseUser(user.id))}
+                  />
+                )}
                 <ConfirmButton
                   label="Redefinir senha"
                   confirmLabel="Gerar o link?"

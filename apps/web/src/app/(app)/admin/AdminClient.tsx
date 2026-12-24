@@ -40,6 +40,12 @@ export default function AdminClient() {
       </dl>
       {error && <p role="alert" className={errorClass}>{error}</p>}
 
+      {data && !data.emailEnabled && (
+        <p role="status" className={errorClass}>
+          O envio de e-mails está desligado: contas novas entram sem confirmar o e-mail. Configure o SMTP no servidor.
+        </p>
+      )}
+
       <nav aria-label="Seções do painel" className="mt-6 flex flex-wrap gap-1">
         {TABS.map((entry) => (
           <button

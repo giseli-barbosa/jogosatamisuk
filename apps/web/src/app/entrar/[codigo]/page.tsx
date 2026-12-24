@@ -71,7 +71,7 @@ export default async function EntrarPage({ params, searchParams }: {
     >
       <div className="grid gap-2">
         <Link href={withNext("/cadastro", next)} className="btn-felt w-full">
-          Criar conta e entrar
+          Criar conta
         </Link>
         <Link
           href={withNext("/login", next)}

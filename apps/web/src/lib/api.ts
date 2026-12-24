@@ -27,6 +27,8 @@ export interface AdminUser {
   id: string;
   displayName: string;
   email: string | null;
+  emailVerifiedAt: string | null;
+  mustVerifyEmail: boolean;
   isMaster: boolean;
   role: "ADMIN" | "PLAYER";
   isActive: boolean;
@@ -66,10 +68,12 @@ export interface AdminOverview {
   users: number;
   openRooms: number;
   matchesToday: number;
+  emailEnabled: boolean;
 }
 
 export interface Account {
   email: string | null;
+  emailVerified: boolean;
   hasPassword: boolean;
   isMaster: boolean;
 }
@@ -155,13 +159,28 @@ export async function login(identifier: string, password: string): Promise<Publi
   return data.user;
 }
 
-export async function register(input: {
+/** confirmEmail: a conta foi criada, mas só entra depois de abrir o link enviado. */
+export interface NewAccount {
+  user: PublicUser;
+  confirmEmail: boolean;
+  emailSent: boolean;
+}
+
+export function register(input: {
   displayName: string;
   email: string;
   password: string;
-}): Promise<PublicUser> {
-  const data = await apiPost<{ user: PublicUser }>("auth/register", input);
-  return data.user;
+  next?: string;
+}): Promise<NewAccount> {
+  return apiPost("auth/register", input);
+}
+
+export function confirmEmail(token: string): Promise<{ signedIn: boolean }> {
+  return apiPost("auth/confirm-email", { token });
+}
+
+export async function resendConfirmation(email: string, next?: string): Promise<void> {
+  await apiPost("auth/resend-confirmation", { email, next });
 }
 
 export function forgotPassword(email: string): Promise<{ emailEnabled: boolean }> {
@@ -180,26 +199,26 @@ export async function updateName(displayName: string): Promise<PublicUser> {
   return (await apiPost<{ user: PublicUser }>("me/profile", { displayName })).user;
 }
 
-export async function updateCredentials(input: {
+export function updateCredentials(input: {
   current: string;
   email?: string;
   password?: string;
-}): Promise<void> {
-  await apiPost("me/credentials", input);
+}): Promise<{ email: string | null; hasPassword: boolean; pendingEmail: string | null; emailSent: boolean }> {
+  return apiPost("me/credentials", input);
 }
 
 export async function getMyRanking(): Promise<(RankingRow & { position: number; total: number }) | null> {
   return (await apiGet<{ mine: (RankingRow & { position: number; total: number }) | null }>("me/ranking")).mine;
 }
 
-export async function redeemInvite(input: {
+export function redeemInvite(input: {
   token: string;
   displayName: string;
-  pin: string;
+  email: string;
+  password: string;
   avatarId?: string;
-}): Promise<PublicUser> {
-  const data = await apiPost<{ user: PublicUser }>("auth/redeem", input);
-  return data.user;
+}): Promise<NewAccount> {
+  return apiPost("auth/redeem", input);
 }
 
 export async function logout(): Promise<void> {
@@ -243,6 +262,11 @@ export async function setUserActive(id: string, isActive: boolean): Promise<void
 
 export async function setUserRole(id: string, role: AdminUser["role"]): Promise<void> {
   await apiPost(`admin/users/${id}/role`, { role });
+}
+
+/** Libera a entrada de quem não consegue confirmar o e-mail. */
+export async function releaseUser(id: string): Promise<void> {
+  await apiPost(`admin/users/${id}/release`);
 }
 
 export function createUserResetLink(id: string): Promise<{ url: string; expiresAt: string }> {
