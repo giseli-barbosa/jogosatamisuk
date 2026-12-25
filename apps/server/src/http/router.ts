@@ -86,8 +86,8 @@ api.post(
 
 api.post(
   "/auth/redeem",
+  // Sem mailByIp: o convite do admin já limita os usos, e numa festa todos têm o mesmo IP.
   authLimiter,
-  mailByIp,
   wrap(async (req, res) => {
     const parsed = accountSchema.extend({ token: z.string().min(10).max(128) }).safeParse(req.body);
     if (!parsed.success) return failField(res, parsed.error);

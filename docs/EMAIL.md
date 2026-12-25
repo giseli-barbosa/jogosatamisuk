@@ -76,10 +76,10 @@ Fontes: [envio](https://resend.com/docs/api-reference/emails/send-email),
 | --- | --- |
 | Confirmação ou nova senha, por conta | 3 por hora |
 | Confirmação ou aviso, por endereço | 3 por hora |
-| Cadastro, reenvio, nova senha e troca de e-mail, por IP | 10 por hora, 20 por dia |
+| Cadastro sem convite, reenvio, nova senha e troca de e-mail, por IP | 10 por hora, 20 por dia |
 | Todos os envios do site (`MAIL_DAILY_LIMIT`) | 90 em 24 horas |
 | Desses, cadastro e confirmação | até 2/3 (60) |
 
-O que o Resend recusa não conta. Pessoas na mesma rede dividem o limite por IP: numa festa, depois do
-décimo cadastro na mesma hora, use o 4G ou espere. Com o teto do dia atingido, a conta é criada, mas a
+O que o Resend recusa não conta. Pessoas na mesma rede dividem o limite por IP; numa festa, mande um
+convite de acesso pelo painel, que fica fora dele. Com o teto do dia atingido, a conta é criada, mas a
 confirmação não sai: libere pelo painel.

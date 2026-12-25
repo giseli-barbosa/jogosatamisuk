@@ -27,6 +27,11 @@ test("o teto do dia segura os cadastros e reserva o resto para quem já tem cont
     emailSent.push((await app.post("/auth/register", body)).body.data.emailSent);
   }
   assert.deepEqual(emailSent, [true, true, true, false, false]);
+  // O convite não passa pelo limite por IP, mas respeita o teto do dia.
+  const token = (await app.post("/admin/invites", { maxUses: 1 }, await app.admin())).body.data.invite.token;
+  const guest = { token, displayName: "Convidada", email: "convidada@example.com", password: "girassol-9" };
+  const redeemed = await app.post("/auth/redeem", guest);
+  assert.deepEqual([redeemed.status, redeemed.body.data.emailSent], [200, false]);
 
   for (let i = 0; i < 3; i += 1) {
     await app.post("/auth/forgot", { email: rita.email });

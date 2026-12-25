@@ -248,6 +248,20 @@ test("um IP sozinho não dispara e-mails sem parar; pedido recusado não conta",
   assert.equal((await signUp()).body.error.code, "RATE_LIMITED", "20 por dia");
 });
 
+test("convite do admin não esbarra no limite por IP nem gasta a cota dele", async (t) => {
+  t.mock.method(console, "log", () => undefined);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const ip = "203.0.113.20";
+  const token = (await app.post("/admin/invites", { maxUses: 21 }, await app.admin())).body.data.invite.token;
+  for (let i = 1; i <= 21; i += 1) {
+    const body = { token, displayName: "Festa" + i, email: `festa${i}@example.com`, password: "girassol-9" };
+    assert.equal((await app.post("/auth/redeem", body, "", ip)).status, 200, `convidado ${i}`);
+    if (i % 10 === 0) t.mock.timers.tick(61_000); // o limite de 10 por minuto continua valendo
+  }
+  const alone = { displayName: "Avulso", email: "avulso@example.com", password: "girassol-9" };
+  assert.equal((await app.post("/auth/register", alone, "", ip)).status, 200);
+});
+
 test("convite de acesso cria conta com e-mail; o admin pode liberar quem não consegue confirmar", async (t) => {
   const admin = await app.admin();
   const token = (await app.post("/admin/invites", { maxUses: 1 }, admin)).body.data.invite.token;
