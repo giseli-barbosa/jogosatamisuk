@@ -67,6 +67,7 @@ test("o tema aparece desde o início; a explicação, só com metade dos erros g
   assert.equal(view(state).hint, null, "2 de 5");
   letter(state, "a", "Z");
   assert.equal(view(state).hint, state.hint, "3 de 5");
+  assert.equal(view(state).hintAt, 3, "a tela avisa quando a dica abre");
   assert.equal(view(state).word, null, "a palavra continua escondida");
   assert.equal(JSON.stringify(view(state)).includes("NCORA"), false);
 });
@@ -108,8 +109,10 @@ test("com a dica aberta o bônus de quem resolve cai para 25", () => {
   const state = newRound("arara", 4);
   letter(state, "a", "X");
   letter(state, "b", "Y");
+  assert.equal(view(state).bonus, 0, "sem quem resolva não há bônus");
   word(state, "a", "arara");
   assert.equal(forca.roundResult(state)!.points.a, 20 + 25);
+  assert.equal(view(state).bonus, 25, "a tela conta o mesmo bônus que o placar");
 });
 
 test("resolver sem nenhum erro continua sendo rodada perfeita", () => {
@@ -118,6 +121,7 @@ test("resolver sem nenhum erro continua sendo rodada perfeita", () => {
   assert.equal(letter(state, "a", "V").roundOver, true);
   const result = forca.roundResult(state)!;
   assert.deepEqual(result.points, { a: 20 + 50 + 30, b: 0 });
+  assert.equal(view(state).bonus, 50 + 30);
   assert.equal(result.summary!.perfect, true);
   assert.equal(result.summary!.solverId, "a");
 });

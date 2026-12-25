@@ -58,9 +58,19 @@ function zeros(ids: string[]): Record<string, number> {
   return out;
 }
 
-/** Com metade dos erros gasta, a explicação aparece para todos. */
+/** Com quantos erros a explicação aparece para todos: metade do limite. */
+function hintAt(state: ForcaState): number {
+  return Math.ceil(state.maxErrors / 2);
+}
+
 function hintOpen(state: ForcaState): boolean {
-  return state.errors >= Math.ceil(state.maxErrors / 2);
+  return state.errors >= hintAt(state);
+}
+
+/** O que ganha a mais quem resolve: 50, ou 25 com a dica aberta, e outros 30 se ninguém errou. */
+function solveBonus(state: ForcaState): number {
+  if (!state.solverId) return 0;
+  return (hintOpen(state) ? 25 : 50) + (state.errors === 0 ? 30 : 0);
 }
 
 /** Sorteia uma palavra que ainda não saiu na sala. Quando o nível se esgota, ele recomeça. */
@@ -227,8 +237,10 @@ class ForcaPlugin implements GamePlugin<ForcaState> {
       theme: state.theme,
       difficulty: state.difficulty,
       hint: state.finished || hintOpen(state) ? state.hint : null,
+      hintAt: hintAt(state),
       word: state.finished ? state.display : null,
       solverId: state.finished ? state.solverId : null,
+      bonus: state.finished ? solveBonus(state) : 0,
       lastMove: state.lastMove,
       guessed: state.guessed.slice(),
       errors: state.errors,
@@ -252,7 +264,7 @@ class ForcaPlugin implements GamePlugin<ForcaState> {
     }
     const perfect = state.solverId !== null && state.errors === 0;
     if (state.solverId) {
-      points[state.solverId] = (points[state.solverId] ?? 0) + (hintOpen(state) ? 25 : 50) + (perfect ? 30 : 0);
+      points[state.solverId] = (points[state.solverId] ?? 0) + solveBonus(state);
     }
     return {
       points,

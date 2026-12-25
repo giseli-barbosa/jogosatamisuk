@@ -142,30 +142,51 @@ export function ForcaBoard({ state, me, send, players }: ForcaBoardProps) {
         {state.lastMove ? describeMove(state.lastMove, nameOf(state.lastMove.userId)) : ""}
       </p>
 
-      {notice.length > 0 && (
-        <p role="alert" className="rounded-lg bg-[color:var(--color-brass-500)]/15 px-3 py-1.5 text-sm">
-          {notice}
-        </p>
-      )}
-
-      <svg viewBox="0 0 200 200" className="h-40 w-40 sm:h-44 sm:w-44" aria-hidden="true">
-        {PARTS.map((d) => (
-          <path key={d} d={d} fill="none" stroke="var(--color-paper)" strokeWidth={5} strokeLinecap="round" opacity={0.12} />
-        ))}
-        {PARTS.slice(0, drawn).map((d, index) => (
-          <motion.path
-            key={d}
-            d={d}
-            fill="none"
-            stroke={index < GALLOWS_PARTS ? "var(--color-brass-500)" : "var(--color-paper)"}
-            strokeWidth={5}
-            strokeLinecap="round"
-            initial={{ pathLength: 0 }}
-            animate={{ pathLength: 1 }}
-            transition={{ duration: 0.45, ease: "easeOut" }}
-          />
-        ))}
-      </svg>
+      <div className="flex w-full max-w-md items-center justify-center gap-3">
+        <svg viewBox="8 8 164 184" className="h-36 w-32 shrink-0 sm:h-44 sm:w-40" aria-hidden="true">
+          {PARTS.map((d) => (
+            <path key={d} d={d} fill="none" stroke="var(--color-paper)" strokeWidth={5} strokeLinecap="round" opacity={0.12} />
+          ))}
+          {PARTS.slice(0, drawn).map((d, index) => (
+            <motion.path
+              key={d}
+              d={d}
+              fill="none"
+              stroke={index < GALLOWS_PARTS ? "var(--color-brass-500)" : "var(--color-paper)"}
+              strokeWidth={5}
+              strokeLinecap="round"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ duration: 0.45, ease: "easeOut" }}
+            />
+          ))}
+        </svg>
+        {/* Ao lado da forca, a dica abre sem empurrar o teclado. */}
+        {!finished && (
+          <div
+            role="status"
+            className={
+              "min-w-0 flex-1 rounded-2xl border px-3 py-2 text-center " +
+              (state.hint
+                ? "border-[color:var(--color-brass-500)]/60 bg-[color:var(--color-brass-500)]/15"
+                : "border-dashed border-[color:var(--color-brass-500)]/40")
+            }
+          >
+            {state.hint ? (
+              <>
+                <p className="text-sm sm:text-base">
+                  <b>Dica:</b> {state.hint}
+                </p>
+                <p className="mt-1 text-xs opacity-80">Agora, resolver a palavra vale 25 pontos.</p>
+              </>
+            ) : (
+              <p className="text-xs opacity-80">
+                A dica abre com {Number(state.hintAt ?? 3)} erros. Antes dela, resolver a palavra vale 50 pontos; depois, 25.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="w-full [container-type:inline-size]">
         <p className="sr-only">
@@ -193,33 +214,28 @@ export function ForcaBoard({ state, me, send, players }: ForcaBoardProps) {
         </div>
       </div>
 
-      {state.hint && (
+      {finished && (
         <div
           role="status"
-          className="w-full max-w-md rounded-2xl border border-[color:var(--color-brass-500)]/60 bg-[color:var(--color-brass-500)]/15 px-4 py-3 text-center"
+          className="w-full max-w-md rounded-2xl border border-[color:var(--color-brass-500)]/60 bg-[color:var(--color-brass-500)]/15 px-4 py-4 text-center"
         >
-          {finished ? (
-            <>
-              <p>
-                A palavra era <b className="font-display text-xl text-[color:var(--color-brass-300)]">{state.word}</b>
-              </p>
-              <p className="mt-1">{state.hint}</p>
-              <p className="mt-1 text-sm opacity-80">
-                {state.solverId ? nameOf(state.solverId) + " resolveu a palavra." : "Ninguém descobriu desta vez."}
-              </p>
-            </>
-          ) : (
-            <>
-              <p>
-                <b>Dica:</b> {state.hint}
-              </p>
-              <p className="mt-1 text-xs opacity-80">Com a dica aberta, resolver a palavra vale 25 pontos em vez de 50.</p>
-            </>
-          )}
+          <p>
+            A palavra era <b className="font-display text-xl text-[color:var(--color-brass-300)]">{state.word}</b>
+          </p>
+          <p className="mt-2 text-lg leading-snug">{state.hint}</p>
+          <p className="mt-2 text-sm opacity-80">
+            {state.solverId
+              ? nameOf(state.solverId) +
+                " resolveu a palavra" +
+                (errors === 0 ? " sem nenhum erro" : "") +
+                (state.bonus ? " e ganha mais " + state.bonus + " pontos." : ".")
+              : "Ninguém descobriu desta vez."}
+          </p>
         </div>
       )}
 
-      <div className="grid w-full max-w-md grid-cols-7 gap-1.5 sm:grid-cols-9">
+      {/* No fim da rodada, a explicação ocupa o lugar do teclado. */}
+      <div className={(finished ? "hidden" : "grid") + " w-full max-w-md grid-cols-7 gap-1.5 sm:grid-cols-9"}>
         {LETTERS.map((letter) => {
           const used = guessed.includes(letter);
           const hit = used && revealed.includes(letter);
@@ -259,7 +275,7 @@ export function ForcaBoard({ state, me, send, players }: ForcaBoardProps) {
             autoComplete="off"
             spellCheck={false}
             aria-label={"Arriscar a palavra inteira, de " + masked.length + " letras"}
-            placeholder={"Arriscar a palavra (" + masked.length + " letras)"}
+            placeholder={"Palavra de " + masked.length + " letras"}
             className="input-wood min-w-0 flex-1"
           />
           <button
@@ -272,7 +288,14 @@ export function ForcaBoard({ state, me, send, players }: ForcaBoardProps) {
           >
             Arriscar
           </button>
-          <p className="w-full text-xs opacity-75">Errar a palavra conta um erro e passa a vez.</p>
+          {/* O aviso fica junto do campo: acima da forca, ele sai da tela de quem está digitando. */}
+          {notice ? (
+            <p role="alert" className="min-h-5 w-full text-sm font-bold text-[color:var(--color-brass-300)]">
+              {notice}
+            </p>
+          ) : (
+            <p className="min-h-5 w-full text-xs opacity-75">Errar a palavra conta um erro e passa a vez.</p>
+          )}
         </form>
       )}
     </div>
