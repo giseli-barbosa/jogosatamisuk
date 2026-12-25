@@ -1,5 +1,5 @@
 // apps/server/src/plugins/memoria/index.ts
-import { GAME_META, type PlayerSeat } from "@jogos/shared";
+import { GAME_META, normalizeDifficulty, type Difficulty, type PlayerSeat } from "@jogos/shared";
 import type {
   ActionResult,
   GameAction,
@@ -7,10 +7,12 @@ import type {
   GamePlugin,
   RoundResult,
 } from "../../engine/GamePlugin";
+import { pickFaces, shuffle } from "./faces";
 
 export interface MemoriaState {
   game: "memoria";
-  faces: number[];
+  faces: string[];
+  difficulty: Difficulty;
   found: boolean[];
   flipped: number[];
   turnOrder: string[];
@@ -27,7 +29,10 @@ export interface MemoriaState {
   finished: boolean;
 }
 
-const RESOLVE_MS = 900;
+/** Tempo com as duas cartas viradas. Os desenhos parecidos pedem mais tempo para comparar. */
+function resolveMs(difficulty: Difficulty): number {
+  return difficulty === "MUITO_FACIL" || difficulty === "FACIL" ? 900 : 1800;
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -60,22 +65,15 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
   ): MemoriaState {
     this.ctx = ctx;
     const pairs = clamp(Math.floor(toNumber(settings.pairs, 12)), 6, 24);
-    const deck: number[] = [];
-    for (let i = 0; i < pairs; i += 1) {
-      deck.push(i);
-      deck.push(i);
-    }
-    for (let i = deck.length - 1; i > 0; i -= 1) {
-      const j = ctx.rng.int(i + 1);
-      const temp = deck[i];
-      deck[i] = deck[j];
-      deck[j] = temp;
-    }
+    const difficulty = normalizeDifficulty(settings.difficulty, "FACIL");
+    const faces = pickFaces(difficulty, pairs, ctx.rng.int);
+    const deck = shuffle(faces.concat(faces), ctx.rng.int);
     const turnOrder = seats.map((seat) => seat.userId);
     const turnSeconds = clamp(Math.floor(toNumber(settings.turnSeconds, 30)), 10, 60);
     const state: MemoriaState = {
       game: "memoria",
       faces: deck,
+      difficulty,
       found: deck.map(() => false),
       flipped: [],
       turnOrder,
@@ -132,7 +130,7 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
     state.flipped.push(cardId);
     if (state.flipped.length === 2 && this.ctx) {
       this.ctx.clearTimer("turn");
-      this.ctx.setTimer(RESOLVE_MS, "resolve");
+      this.ctx.setTimer(resolveMs(state.difficulty), "resolve");
     }
     return { state };
   }
@@ -204,6 +202,7 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
     return {
       game: "memoria",
       cards,
+      difficulty: state.difficulty,
       flipped: state.flipped.slice(),
       turnUserId: state.turnOrder[state.turnIdx] ?? "",
       deadlineAt: state.deadlineAt,

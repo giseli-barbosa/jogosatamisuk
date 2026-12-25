@@ -33,6 +33,22 @@ export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
   MUITO_DIFICIL: "Muito difícil",
 };
 
+/** Desenhos e cores da Memória, do nível Média em diante. */
+export const MEMORIA_FIGURES = ["robo", "gato", "casa"] as const;
+
+export type MemoriaFigure = (typeof MEMORIA_FIGURES)[number];
+
+export const MEMORIA_COLORS = [
+  "#d64545",
+  "#3f74c9",
+  "#e3c02f",
+  "#4aa35a",
+  "#8a56c2",
+  "#e8872b",
+  "#2aa5a5",
+  "#e07bb0",
+] as const;
+
 export function normalizeDifficulty(value: unknown, fallback: Difficulty): Difficulty {
   return DIFFICULTIES.find((level) => level === value) ?? fallback;
 }
@@ -81,6 +97,7 @@ export const GAME_META: Record<GameSlug, GameMeta> = {
     defaults: {
       rounds: 1,
       pairs: 12,
+      difficulty: "FACIL",
       turnSeconds: 30,
     },
   },

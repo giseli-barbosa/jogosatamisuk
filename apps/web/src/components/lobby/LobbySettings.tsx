@@ -248,6 +248,14 @@ const FORCA_LEVELS: Record<Difficulty, string> = {
   MUITO_DIFICIL: "Palavras raras e objetos pouco conhecidos.",
 };
 
+const MEMORIA_LEVELS: Record<Difficulty, string> = {
+  MUITO_FACIL: "Objetos bem diferentes.",
+  FACIL: "Só bichos.",
+  MEDIA: "O mesmo desenho, com cores e detalhes diferentes.",
+  DIFICIL: "O mesmo desenho e a mesma cor: mudam dois detalhes ou mais.",
+  MUITO_DIFICIL: "Desenhos quase iguais: muda um detalhe só.",
+};
+
 interface Draft {
   rounds: number;
   maxErrors: number;
@@ -413,6 +421,7 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
       payload.minAnswers = clamp(draft.minAnswers, 0, categories.length);
     } else {
       payload.pairs = clamp(draft.pairs, 6, 24);
+      payload.difficulty = draft.difficulty;
       payload.turnSeconds = clamp(draft.turnSeconds, 10, 60);
     }
     const ok = await emit("lobby:settings", { settings: payload }, "Configurações aplicadas.");
@@ -667,6 +676,7 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
         {room.gameSlug === "memoria" && (
           <>
             {stepper("Pares", draft.pairs, 6, 24, 2, (value) => patch({ pairs: value }))}
+            {difficultySelect(MEMORIA_LEVELS)}
             <div>
               <div className="flex items-center justify-between">
                 <label htmlFor="memTurn" className={labelCls}>

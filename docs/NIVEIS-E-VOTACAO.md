@@ -201,7 +201,7 @@ com tamanho errado; sem repetição na partida; acentos.
 - `faces: string[]`; o tempo das duas cartas viradas depende do nível; `difficulty` no estado público.
 
 `apps/web/src/features/games/memoria/CardFace.tsx` (novo) e `MemoriaBoard.tsx`
-- Emoji com tamanho relativo à carta; desenho em SVG a partir do texto da figura.
+- Emoji e desenho em SVG. A área do emoji é medida no navegador, porque muda com a fonte de cada aparelho.
 
 Testes em `apps/server/test/memoria.test.ts`: quantidade e unicidade de 6 a 24 pares em todos os níveis;
 distância mínima por nível; vizinho a um detalhe no nível 5; tempo por nível; cartas fechadas não vazam.
