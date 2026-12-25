@@ -134,7 +134,7 @@ export default function SalaPage({ params, searchParams }: {
   const isSpectator = room !== null && room.spectators.some((entry) => entry.userId === me);
   const freeSeats = room ? Math.max(0, room.settings.seatsMax - room.players.length) : 0;
   const Board = room ? GAME_BOARDS[room.gameSlug] : undefined;
-  const turnUserId = game && game.state ? String(game.state.turnUserId ?? "") : "";
+  const turnUserId = game && game.state && !game.state.finished ? String(game.state.turnUserId ?? "") : "";
   const deadlineAt = game && game.state ? Number(game.state.deadlineAt ?? 0) : 0;
   const turnSeconds = game && game.state ? Number(game.state.turnSeconds ?? 30) : 30;
 
@@ -285,7 +285,7 @@ export default function SalaPage({ params, searchParams }: {
         <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="min-w-0 space-y-5">
             <section
-              className="rounded-3xl border-8 border-[color:var(--color-wood-700)] p-4 sm:p-6"
+              className="rounded-3xl border-8 border-[color:var(--color-wood-700)] p-2 sm:p-6"
               style={{
                 background:
                   "radial-gradient(120% 90% at 50% 20%, var(--color-felt-500) 0%, var(--color-felt-700) 58%, var(--color-felt-900) 100%)",
