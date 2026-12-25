@@ -33,8 +33,9 @@
 - A contestação vale para a **palavra dentro da categoria**, ignorando acento e maiúscula. Se dois
   jogadores escreveram o mesmo, ela cai ou fica para os dois. Quem escreveu a palavra não pode
   contestá-la, e cada autor além do primeiro conta como um "Vale".
-- Contestar abre a votação e já conta como "Não vale". Os outros veem **Vale** e **Não vale** e podem
-  mudar o voto até o fim da revisão. Se ninguém mantém "Não vale", a contestação é retirada.
+- Contestar abre a votação e já conta como "Não vale". Os outros veem **Vale** e **Não vale**, com a
+  contagem, no lugar do botão, e podem mudar o voto até o fim da revisão. Se ninguém mantém "Não vale", a
+  contestação é retirada.
 - **Cai** com mais "Não vale" do que "Vale" entre os votos dados, e pelo menos 2 "Não vale". Se só uma
   pessoa pode votar, basta 1. Com 2, 3 ou 4 jogadores o resultado é o da regra atual (mais da metade dos
   outros); com 5 ou mais, quem não vota deixa de proteger a palavra.
@@ -63,16 +64,17 @@
   contém a própria palavra.
 - O tema aparece desde o começo. A explicação aparece sempre no fim da rodada, junto com a palavra escrita
   com acentos.
-- A explicação também abre como **dica** quando metade dos erros permitidos (arredondada para cima) já foi
-  gasta. Com a dica aberta, o bônus de quem resolve cai de 50 para 25, porque a dica chega sempre na vez
-  de quem joga depois do erro.
+- A explicação também abre como **dica**, ao lado da forca, quando metade dos erros permitidos (arredondada
+  para cima) já foi gasta. A tela avisa desde o começo com quantos erros ela abre. Com a dica aberta, o
+  bônus de quem resolve cai de 50 para 25, porque a dica chega sempre na vez de quem joga depois do erro.
+  O fim da rodada diz quanto o bônus valeu.
 - **Quem joga:** faixa com o nome em negrito, letra maior, cor de destaque e um ponto pulsando. Na sua
   vez, a faixa muda de cor e diz "Sua vez". A Memória usa a mesma faixa.
 - **Melhorias na partida:**
   - Arriscar a palavra inteira, na sua vez. Acertar vale 10 por letra diferente que faltava, mais o bônus
     de quem resolve. É um atalho: rende o mesmo que dizer as letras uma a uma. Errar conta um erro e
     passa a vez. Número errado de letras é recusado, sem custo.
-  - Uma linha com a última jogada ("Ana disse R: 2 letras").
+  - Uma linha com a última jogada ("Ana acertou a letra R (2 vezes).").
   - Teclado físico, além dos botões, desligado enquanto se digita a palavra inteira.
   - A palavra não se repete na mesma sala enquanto houver outras no nível.
   - Correção: com mais de 6 erros permitidos, o contador e o boneco paravam no sexto.
@@ -178,8 +180,8 @@ Testes em `apps/server/test/stop.test.ts`: cada regra das duas seções do Stop 
   (`Room.used`, oferecido ao jogo como `ctx.used`) e saem da lista quando o nível se esgota.
 - `guessWord { word }`: compara sem acento, espaço ou hífen. Tamanho diferente devolve `WRONG_LENGTH`.
 - O boneco tem 10 traços e avança por `erros / erros permitidos`; o contador mostra o número real.
-- `publicState`: `theme` e `difficulty` sempre; `hint` quando `errors >= ceil(maxErrors / 2)` ou no fim;
-  `word` e `solverId` só no fim. Letra revelada aparece com acento.
+- `publicState`: `theme`, `difficulty` e `hintAt` sempre; `hint` quando `errors >= hintAt`, que é
+  `ceil(maxErrors / 2)`, ou no fim; `word`, `solverId` e `bonus` só no fim. Letra revelada aparece com acento.
 
 `apps/web/src/components/ui/TurnBanner.tsx` (novo), `ForcaBoard.tsx`, `LobbySettings.tsx`.
 
