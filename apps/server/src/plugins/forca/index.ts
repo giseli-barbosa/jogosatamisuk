@@ -1,5 +1,5 @@
 // apps/server/src/plugins/forca/index.ts
-import { GAME_META, type PlayerSeat } from "@jogos/shared";
+import { GAME_META, normalizeDifficulty, type Difficulty, type PlayerSeat } from "@jogos/shared";
 import type {
   ActionResult,
   GameAction,
@@ -7,11 +7,27 @@ import type {
   GamePlugin,
   RoundResult,
 } from "../../engine/GamePlugin";
-import { normalizeDifficulty, wordsFor } from "./words";
+import { plainLetters, WORDS, type ForcaWord } from "./words";
+
+/** A última jogada, para todos entenderem o que acabou de acontecer. */
+export interface ForcaMove {
+  userId: string;
+  kind: "hit" | "miss" | "word" | "wrongWord" | "timeout";
+  letter?: string;
+  count?: number;
+  word?: string;
+}
 
 export interface ForcaState {
   game: "forca";
+  /** Letras do jogo, sem acento. */
   word: string;
+  /** A palavra como se escreve. Tem o mesmo número de letras de `word`. */
+  display: string;
+  theme: string;
+  hint: string;
+  difficulty: Difficulty;
+  lastMove: ForcaMove | null;
   revealed: boolean[];
   guessed: string[];
   errors: number;
@@ -42,12 +58,23 @@ function zeros(ids: string[]): Record<string, number> {
   return out;
 }
 
-function normalizeLetter(value: unknown): string {
-  return String(value ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toUpperCase()
-    .slice(0, 1);
+/** Com metade dos erros gasta, a explicação aparece para todos. */
+function hintOpen(state: ForcaState): boolean {
+  return state.errors >= Math.ceil(state.maxErrors / 2);
+}
+
+/** Sorteia uma palavra que ainda não saiu na sala. Quando o nível se esgota, ele recomeça. */
+function pickWord(ctx: GameContext, difficulty: Difficulty): ForcaWord {
+  const used = ctx.used ?? new Set<string>();
+  const all = WORDS[difficulty];
+  let pool = all.filter((entry) => !used.has(entry.word));
+  if (pool.length === 0) {
+    for (const entry of all) used.delete(entry.word);
+    pool = all;
+  }
+  const picked = pool[ctx.rng.int(pool.length)];
+  used.add(picked.word);
+  return picked;
 }
 
 class ForcaPlugin implements GamePlugin<ForcaState> {
@@ -65,9 +92,9 @@ class ForcaPlugin implements GamePlugin<ForcaState> {
     now: number
   ): ForcaState {
     this.ctx = ctx;
-    const difficulty = normalizeDifficulty(settings.difficulty);
-    const pool = wordsFor(difficulty);
-    const word = pool[ctx.rng.int(pool.length)];
+    const difficulty = normalizeDifficulty(settings.difficulty, "MEDIA");
+    const picked = pickWord(ctx, difficulty);
+    const word = plainLetters(picked.word);
     const order = seats.map((seat) => seat.userId);
     const rotation = order.length > 0 ? (roundIndex - 1) % order.length : 0;
     const turnOrder = order.slice(rotation).concat(order.slice(0, rotation));
@@ -78,6 +105,11 @@ class ForcaPlugin implements GamePlugin<ForcaState> {
     const state: ForcaState = {
       game: "forca",
       word,
+      display: picked.word.toUpperCase(),
+      theme: picked.theme,
+      hint: picked.hint,
+      difficulty,
+      lastMove: null,
       revealed: word.split("").map(() => false),
       guessed: [],
       errors: 0,
@@ -113,41 +145,63 @@ class ForcaPlugin implements GamePlugin<ForcaState> {
     now: number
   ): ActionResult<ForcaState> {
     if (state.finished) return { state, error: "ROUND_EXPIRED" };
-    if (action.type !== "guessLetter") return { state, error: "INVALID_ACTION" };
+    if (action.type !== "guessLetter" && action.type !== "guessWord") return { state, error: "INVALID_ACTION" };
     if (state.turnOrder.length === 0) return { state, error: "INVALID_ACTION" };
     if (state.turnOrder[state.turnIdx] !== byUserId) return { state, error: "NOT_YOUR_TURN" };
     if (now > state.deadlineAt) return { state, error: "ROUND_EXPIRED" };
 
-    const letter = normalizeLetter(action.letter);
+    if (action.type === "guessWord") return this.guessWord(state, plainLetters(action.word), byUserId, now);
+
+    const letter = plainLetters(action.letter).slice(0, 1);
     if (!/^[A-Z]$/.test(letter)) return { state, error: "INVALID_ACTION" };
     if (state.guessed.includes(letter)) return { state, error: "INVALID_ACTION" };
 
     state.guessed.push(letter);
-    let hit = false;
+    let count = 0;
     const letters = state.word.split("");
     for (let i = 0; i < letters.length; i += 1) {
       if (letters[i] === letter) {
         state.revealed[i] = true;
-        hit = true;
+        count += 1;
       }
     }
 
-    if (hit) {
-      state.correctBy[byUserId] = (state.correctBy[byUserId] ?? 0) + 1;
-      if (state.revealed.every(Boolean)) state.solverId = byUserId;
-      this.armTurn(state, now);
-    } else {
-      state.errors += 1;
-      state.turnIdx = (state.turnIdx + 1) % state.turnOrder.length;
-      this.armTurn(state, now);
-    }
+    if (count === 0) return this.miss(state, { userId: byUserId, kind: "miss", letter }, now);
 
-    const solved = state.revealed.every(Boolean);
-    const hanged = state.errors >= state.maxErrors;
-    if (solved || hanged) {
+    state.lastMove = { userId: byUserId, kind: "hit", letter, count };
+    state.correctBy[byUserId] = (state.correctBy[byUserId] ?? 0) + 1;
+    if (state.revealed.every(Boolean)) return this.solve(state, byUserId);
+    this.armTurn(state, now);
+    return { state };
+  }
+
+  private guessWord(state: ForcaState, word: string, byUserId: string, now: number): ActionResult<ForcaState> {
+    if (word.length !== state.word.length) return { state, error: "WRONG_LENGTH" };
+    if (word !== state.word) return this.miss(state, { userId: byUserId, kind: "wrongWord", word }, now);
+
+    const hidden = new Set(state.word.split("").filter((_letter, index) => !state.revealed[index]));
+    state.correctBy[byUserId] = (state.correctBy[byUserId] ?? 0) + hidden.size;
+    state.revealed = state.revealed.map(() => true);
+    state.lastMove = { userId: byUserId, kind: "word" };
+    return this.solve(state, byUserId);
+  }
+
+  private solve(state: ForcaState, byUserId: string): ActionResult<ForcaState> {
+    state.solverId = byUserId;
+    this.finish(state);
+    return { state, roundOver: true };
+  }
+
+  /** Conta um erro e passa a vez. */
+  private miss(state: ForcaState, move: ForcaMove, now: number): ActionResult<ForcaState> {
+    state.lastMove = move;
+    state.errors += 1;
+    state.turnIdx = (state.turnIdx + 1) % state.turnOrder.length;
+    if (state.errors >= state.maxErrors) {
       this.finish(state);
       return { state, roundOver: true };
     }
+    this.armTurn(state, now);
     return { state };
   }
 
@@ -161,22 +215,21 @@ class ForcaPlugin implements GamePlugin<ForcaState> {
       this.finish(state);
       return { state, roundOver: true };
     }
-    state.errors += 1;
-    state.turnIdx = (state.turnIdx + 1) % state.turnOrder.length;
-    if (state.errors >= state.maxErrors) {
-      this.finish(state);
-      return { state, roundOver: true };
-    }
-    this.armTurn(state, now);
-    return { state };
+    return this.miss(state, { userId: state.turnOrder[state.turnIdx], kind: "timeout" }, now);
   }
 
   publicState(state: ForcaState, _forUserId: string): unknown {
-    const letters = state.word.split("");
+    const letters = Array.from(state.display);
     const masked = letters.map((letter, index) => (state.revealed[index] ? letter : "_")).join(" ");
     return {
       game: "forca",
       masked,
+      theme: state.theme,
+      difficulty: state.difficulty,
+      hint: state.finished || hintOpen(state) ? state.hint : null,
+      word: state.finished ? state.display : null,
+      solverId: state.finished ? state.solverId : null,
+      lastMove: state.lastMove,
       guessed: state.guessed.slice(),
       errors: state.errors,
       maxErrors: state.maxErrors,
@@ -199,7 +252,7 @@ class ForcaPlugin implements GamePlugin<ForcaState> {
     }
     const perfect = state.solverId !== null && state.errors === 0;
     if (state.solverId) {
-      points[state.solverId] = (points[state.solverId] ?? 0) + 50 + (perfect ? 30 : 0);
+      points[state.solverId] = (points[state.solverId] ?? 0) + (hintOpen(state) ? 25 : 50) + (perfect ? 30 : 0);
     }
     return {
       points,
@@ -210,7 +263,7 @@ class ForcaPlugin implements GamePlugin<ForcaState> {
         correctBy: Object.assign({}, state.correctBy),
       },
       summary: {
-        word: state.word,
+        word: state.display,
         errors: state.errors,
         solverId: state.solverId,
         perfect,

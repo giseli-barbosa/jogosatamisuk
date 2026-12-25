@@ -21,6 +21,22 @@ export const STOP_DEFAULT_CATEGORIES: string[] = [
   "Comida",
 ];
 
+export const DIFFICULTIES = ["MUITO_FACIL", "FACIL", "MEDIA", "DIFICIL", "MUITO_DIFICIL"] as const;
+
+export type Difficulty = (typeof DIFFICULTIES)[number];
+
+export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
+  MUITO_FACIL: "Muito fácil",
+  FACIL: "Fácil",
+  MEDIA: "Média",
+  DIFICIL: "Difícil",
+  MUITO_DIFICIL: "Muito difícil",
+};
+
+export function normalizeDifficulty(value: unknown, fallback: Difficulty): Difficulty {
+  return DIFFICULTIES.find((level) => level === value) ?? fallback;
+}
+
 /** Sem ninguém escrever por este tempo, o mínimo de respostas do STOP deixa de valer. */
 export const STOP_IDLE_SECONDS = 20;
 

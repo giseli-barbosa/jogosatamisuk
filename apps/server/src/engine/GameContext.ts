@@ -5,6 +5,7 @@ import type { Room } from "../realtime/rooms/Room";
 
 export function makeContext(room: Room, onFire: (timerId: string) => void): GameContext {
   const context: GameContext = {
+    used: room.used,
     rng: {
       int(maxExclusive: number): number {
         if (!Number.isFinite(maxExclusive) || maxExclusive <= 0) return 0;

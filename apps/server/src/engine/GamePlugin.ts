@@ -5,6 +5,8 @@ export interface GameContext {
   rng: { int(maxExclusive: number): number };
   setTimer(ms: number, id: string): void;
   clearTimer(id: string): void;
+  /** O que já saiu nesta sala, para não repetir na partida seguinte. */
+  used?: Set<string>;
   log?(message: string): void;
 }
 

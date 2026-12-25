@@ -81,6 +81,8 @@ export class Room {
   settings: RoomSettings;
   match: MatchRuntime | null = null;
   timers = new Map<string, NodeJS.Timeout>();
+  /** Palavras que já saíram na sala. Vive na memória, como a própria sala. */
+  readonly used = new Set<string>();
 
   constructor(
     public readonly code: string,
