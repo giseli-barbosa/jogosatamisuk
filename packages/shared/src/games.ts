@@ -21,6 +21,19 @@ export const STOP_DEFAULT_CATEGORIES: string[] = [
   "Comida",
 ];
 
+/** Sem ninguém escrever por este tempo, o mínimo de respostas do STOP deixa de valer. */
+export const STOP_IDLE_SECONDS = 20;
+
+/** Compara respostas do Stop: ignora acento, maiúscula e espaço repetido. */
+export function normalizeAnswer(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export const GAME_META: Record<GameSlug, GameMeta> = {
   forca: {
     name: "Forca",
@@ -41,6 +54,7 @@ export const GAME_META: Record<GameSlug, GameMeta> = {
       rounds: 5,
       roundSeconds: 90,
       reviewSeconds: 30,
+      minAnswers: 5,
       categories: STOP_DEFAULT_CATEGORIES,
     },
   },

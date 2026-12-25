@@ -99,6 +99,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
     ack?.(ok({ room: room.snapshot(), role }));
     io.to(room.ioRoom).emit(S2C.PRESENCE_UPDATED, { userId: user.id, connected: true, role });
     rooms.broadcastLobby(io, room);
+    if (role === "player") matchService.syncPresence(io, room);
     if (room.match) matchService.sendSnapshot(io, room, socket);
   });
 

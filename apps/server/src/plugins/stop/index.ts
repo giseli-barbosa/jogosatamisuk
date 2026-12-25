@@ -1,5 +1,11 @@
 // apps/server/src/plugins/stop/index.ts
-import { GAME_META, STOP_DEFAULT_CATEGORIES, type PlayerSeat } from "@jogos/shared";
+import {
+  GAME_META,
+  normalizeAnswer,
+  STOP_DEFAULT_CATEGORIES,
+  STOP_IDLE_SECONDS,
+  type PlayerSeat,
+} from "@jogos/shared";
 import type {
   ActionResult,
   GameAction,
@@ -8,10 +14,12 @@ import type {
   RoundResult,
 } from "../../engine/GamePlugin";
 
+/** Voto sobre uma palavra dentro de uma categoria. `word` vem normalizada. */
 export interface StopVote {
-  target: string;
-  cat: string;
   by: string;
+  cat: string;
+  word: string;
+  valid: boolean;
 }
 
 export interface StopState {
@@ -25,16 +33,32 @@ export interface StopState {
   phase: "ANSWERING" | "REVIEW";
   stopCalledBy: string | null;
   deadlineAt: number;
+  reviewStartedAt: number;
   reviewDeadlineAt: number;
   roundSeconds: number;
   reviewSeconds: number;
+  minAnswers: number;
+  /** O mínimo de respostas deixou de valer nesta rodada. */
+  stopReleased: boolean;
   votes: StopVote[];
+  /** Quem estava na mesa quando a revisão começou. */
+  voters: string[];
+  done: string[];
+  seated: string[];
+  online: string[];
+  /** Guardados aqui para continuar mostrando as palavras de quem saiu. */
+  names: Record<string, string>;
   roundIndex: number;
   finished: boolean;
 }
 
 // Janela para receber o último rascunho de quem digitava quando a revisão começou.
 export const STOP_FLUSH_GRACE_MS = 1500;
+// Sem ninguém escrever por este tempo, o STOP é liberado para todos.
+export const STOP_IDLE_MS = STOP_IDLE_SECONDS * 1000;
+// Tempo garantido para votar depois de uma contestação, e o quanto a revisão pode crescer por isso.
+export const STOP_VOTE_MS = 15_000;
+export const STOP_REVIEW_EXTRA_MS = 60_000;
 
 const LETTERS = "ABCDEFGHILMNOPRSTUV";
 
@@ -52,15 +76,6 @@ function cleanAnswer(value: unknown): string {
     .replace(/[\u0000-\u001f]/g, "")
     .trim()
     .slice(0, 40);
-}
-
-function normalizeAnswer(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function readCategories(value: unknown): string[] {
@@ -87,23 +102,47 @@ function emptyAnswers(players: string[]): Record<string, Record<string, string>>
   return out;
 }
 
+function wordOf(state: StopState, userId: string, category: string): string {
+  return normalizeAnswer(state.answers[userId]?.[category] ?? "");
+}
+
+function countAnswers(state: StopState, userId: string): number {
+  return state.categories.filter((category) => wordOf(state, userId, category).length > 0).length;
+}
+
+/** Situação de uma palavra. A contestação está aberta enquanto houver algum "Não vale". */
+function tally(state: StopState, cat: string, word: string) {
+  const authors = state.players.filter((userId) => wordOf(state, userId, cat) === word);
+  const jurors = state.voters.filter((userId) => state.online.includes(userId) && !authors.includes(userId));
+  const votes = state.votes.filter((vote) => vote.cat === cat && vote.word === word && jurors.includes(vote.by));
+  const against = votes.filter((vote) => !vote.valid).length;
+  // Cada autor além do primeiro defende a palavra que também escreveu.
+  const favor = votes.length - against + Math.max(0, authors.length - 1);
+  const needed = Math.max(Math.min(2, jurors.length), favor + 1);
+  return { cat, authors, jurors, against, favor, missing: Math.max(0, needed - against), annulled: against >= needed };
+}
+
+function openContests(state: StopState) {
+  const seen = new Set<string>();
+  const out: (ReturnType<typeof tally> & { word: string })[] = [];
+  for (const { cat, word } of state.votes) {
+    const key = cat + "|" + word;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const contest = tally(state, cat, word);
+    if (contest.against > 0 && contest.authors.length > 0) out.push({ ...contest, word });
+  }
+  return out;
+}
+
 function scoreRound(state: StopState): {
   points: Record<string, number>;
   breakdown: Record<string, Record<string, number>>;
   invalid: string[];
 } {
-  const eligible = Math.max(0, state.players.length - 1);
-  const threshold = Math.floor(eligible / 2) + 1;
-  const tally: Record<string, number> = {};
-  for (let i = 0; i < state.votes.length; i += 1) {
-    const vote = state.votes[i];
-    const key = vote.target + "|" + vote.cat;
-    tally[key] = (tally[key] ?? 0) + 1;
-  }
   const invalid = new Set<string>();
-  const tallyKeys = Object.keys(tally);
-  for (let i = 0; i < tallyKeys.length; i += 1) {
-    if (tally[tallyKeys[i]] >= threshold) invalid.add(tallyKeys[i]);
+  for (const contest of openContests(state)) {
+    if (contest.annulled) contest.authors.forEach((userId) => invalid.add(userId + "|" + contest.cat));
   }
 
   const points: Record<string, number> = {};
@@ -160,10 +199,16 @@ class StopPlugin implements GamePlugin<StopState> {
     const players = seats.map((seat) => seat.userId);
     const roundSeconds = clamp(Math.floor(toNumber(settings.roundSeconds, 90)), 30, 180);
     const reviewSeconds = clamp(Math.floor(toNumber(settings.reviewSeconds, 30)), 10, 60);
+    const categories = readCategories(settings.categories);
+    const minAnswers = clamp(
+      Math.floor(toNumber(settings.minAnswers, Number(GAME_META.stop.defaults.minAnswers))),
+      0,
+      categories.length
+    );
     const state: StopState = {
       game: "stop",
       letter: LETTERS[ctx.rng.int(LETTERS.length)],
-      categories: readCategories(settings.categories),
+      categories,
       players,
       answers: emptyAnswers(players),
       submitted: [],
@@ -171,23 +216,35 @@ class StopPlugin implements GamePlugin<StopState> {
       phase: "ANSWERING",
       stopCalledBy: null,
       deadlineAt: now + roundSeconds * 1000,
+      reviewStartedAt: 0,
       reviewDeadlineAt: 0,
       roundSeconds,
       reviewSeconds,
+      minAnswers,
+      stopReleased: minAnswers === 0,
       votes: [],
+      voters: [],
+      done: [],
+      seated: players.slice(),
+      online: players.slice(),
+      names: Object.fromEntries(seats.map((seat) => [seat.userId, seat.displayName])),
       roundIndex,
       finished: false,
     };
     ctx.setTimer(roundSeconds * 1000, "round");
+    if (!state.stopReleased) ctx.setTimer(STOP_IDLE_MS, "idle");
     return state;
   }
 
   private startReview(state: StopState, now: number, by: string | null): void {
     state.phase = "REVIEW";
     state.stopCalledBy = by;
+    state.voters = state.seated.slice();
+    state.reviewStartedAt = now;
     state.reviewDeadlineAt = now + state.reviewSeconds * 1000;
     if (this.ctx) {
       this.ctx.clearTimer("round");
+      this.ctx.clearTimer("idle");
       this.ctx.setTimer(state.reviewSeconds * 1000, "review");
     }
   }
@@ -196,8 +253,63 @@ class StopPlugin implements GamePlugin<StopState> {
     state.finished = true;
     if (this.ctx) {
       this.ctx.clearTimer("round");
+      this.ctx.clearTimer("idle");
       this.ctx.clearTimer("review");
     }
+  }
+
+  /** Grava as respostas e, se algo mudou de verdade, recomeça a contagem do silêncio. */
+  private record(state: StopState, userId: string, incoming: Record<string, unknown>): void {
+    const mine = state.answers[userId] ?? {};
+    let changed = false;
+    for (const category of state.categories) {
+      if (!Object.prototype.hasOwnProperty.call(incoming, category)) continue;
+      const value = cleanAnswer(incoming[category]);
+      if (value === (mine[category] ?? "")) continue;
+      mine[category] = value;
+      changed = true;
+    }
+    state.answers[userId] = mine;
+    if (changed && state.phase === "ANSWERING" && !state.stopReleased) this.ctx?.setTimer(STOP_IDLE_MS, "idle");
+  }
+
+  /** Avança quando todos os que ainda estão na mesa entregaram ou, na revisão, deram "Pronto". */
+  private advance(state: StopState, now: number): ActionResult<StopState> {
+    if (state.phase === "ANSWERING") {
+      if (state.seated.length > 0 && state.seated.every((id) => state.locked.includes(id))) {
+        this.startReview(state, now, null);
+      }
+      return { state };
+    }
+    const voting = state.voters.filter((id) => state.online.includes(id));
+    if (voting.length === 0 || !voting.every((id) => state.done.includes(id))) return { state };
+    this.finish(state);
+    return { state, roundOver: true };
+  }
+
+  private castVote(state: StopState, action: GameAction, by: string, valid: boolean, now: number): string | null {
+    if (state.phase !== "REVIEW") return "INVALID_ACTION";
+    if (now > state.reviewDeadlineAt) return "ROUND_EXPIRED";
+    if (!state.voters.includes(by)) return "INVALID_ACTION";
+    const cat = String(action.category ?? "");
+    if (!state.categories.includes(cat)) return "INVALID_ACTION";
+    const word = wordOf(state, String(action.targetUserId ?? ""), cat);
+    if (!word || wordOf(state, by, cat) === word) return "INVALID_ACTION";
+
+    const open = tally(state, cat, word).against > 0;
+    if (!open) {
+      if (valid) return "INVALID_ACTION";
+      const limit = state.reviewStartedAt + state.reviewSeconds * 1000 + STOP_REVIEW_EXTRA_MS;
+      if (limit - now < STOP_VOTE_MS) return "TOO_LATE";
+      if (state.reviewDeadlineAt - now < STOP_VOTE_MS) {
+        state.reviewDeadlineAt = now + STOP_VOTE_MS;
+        this.ctx?.setTimer(STOP_VOTE_MS, "review");
+      }
+      state.done = [];
+    }
+    state.votes = state.votes.filter((vote) => vote.by !== by || vote.cat !== cat || vote.word !== word);
+    state.votes.push({ by, cat, word, valid });
+    return null;
   }
 
   applyAction(
@@ -210,55 +322,44 @@ class StopPlugin implements GamePlugin<StopState> {
     if (!state.players.includes(byUserId)) return { state, error: "NOT_SEATED" };
 
     if (action.type === "submitAnswers") {
-      const reviewStartedAt = state.reviewDeadlineAt - state.reviewSeconds * 1000;
-      const lateFlush = state.phase === "REVIEW" && now - reviewStartedAt <= STOP_FLUSH_GRACE_MS;
+      const lateFlush = state.phase === "REVIEW" && now - state.reviewStartedAt <= STOP_FLUSH_GRACE_MS;
       if (state.phase !== "ANSWERING" && !lateFlush) return { state, error: "INVALID_ACTION" };
       if (!lateFlush && now > state.deadlineAt) return { state, error: "ROUND_EXPIRED" };
       if (state.locked.includes(byUserId)) return { state, error: "INVALID_ACTION" };
       const incoming = action.answers;
       if (typeof incoming !== "object" || incoming === null) return { state, error: "INVALID_ACTION" };
-      const record = incoming as Record<string, unknown>;
-      const mine = state.answers[byUserId] ?? {};
-      for (let i = 0; i < state.categories.length; i += 1) {
-        const category = state.categories[i];
-        if (Object.prototype.hasOwnProperty.call(record, category)) {
-          mine[category] = cleanAnswer(record[category]);
-        }
-      }
-      state.answers[byUserId] = mine;
+      this.record(state, byUserId, incoming as Record<string, unknown>);
       if (!state.submitted.includes(byUserId)) state.submitted.push(byUserId);
       if (action.lock === true && !lateFlush) {
         state.locked.push(byUserId);
-        if (state.locked.length >= state.players.length) this.startReview(state, now, null);
+        return this.advance(state, now);
       }
       return { state };
     }
 
     if (action.type === "callStop") {
       if (state.phase !== "ANSWERING") return { state, error: "INVALID_ACTION" };
-      if (state.stopCalledBy) return { state, error: "INVALID_ACTION" };
+      // O rascunho pode não ter sido salvo ainda: conta o que veio junto com o pedido.
+      if (typeof action.answers === "object" && action.answers !== null && !state.locked.includes(byUserId)) {
+        this.record(state, byUserId, action.answers as Record<string, unknown>);
+      }
+      if (!state.stopReleased && countAnswers(state, byUserId) < state.minAnswers) {
+        return { state, error: "TOO_FEW_ANSWERS" };
+      }
       this.startReview(state, now, byUserId);
       return { state };
     }
 
-    if (action.type === "challenge") {
-      if (state.phase !== "REVIEW") return { state, error: "INVALID_ACTION" };
-      if (now > state.reviewDeadlineAt) return { state, error: "ROUND_EXPIRED" };
-      const target = String(action.targetUserId ?? "");
-      const category = String(action.category ?? "");
-      if (target === byUserId) return { state, error: "INVALID_ACTION" };
-      if (!state.players.includes(target)) return { state, error: "INVALID_ACTION" };
-      if (!state.categories.includes(category)) return { state, error: "INVALID_ACTION" };
-      const answer = state.answers[target] ? state.answers[target][category] ?? "" : "";
-      if (!answer) return { state, error: "INVALID_ACTION" };
-      for (let i = 0; i < state.votes.length; i += 1) {
-        const vote = state.votes[i];
-        if (vote.by === byUserId && vote.target === target && vote.cat === category) {
-          return { state };
-        }
-      }
-      state.votes.push({ target, cat: category, by: byUserId });
-      return { state };
+    if (action.type === "challenge" || action.type === "vote") {
+      const valid = action.type === "vote" && action.valid === true;
+      const error = this.castVote(state, action, byUserId, valid, now);
+      return error ? { state, error } : { state };
+    }
+
+    if (action.type === "reviewDone") {
+      if (state.phase !== "REVIEW" || !state.voters.includes(byUserId)) return { state, error: "INVALID_ACTION" };
+      if (!state.done.includes(byUserId)) state.done.push(byUserId);
+      return this.advance(state, now);
     }
 
     return { state, error: "INVALID_ACTION" };
@@ -269,6 +370,10 @@ class StopPlugin implements GamePlugin<StopState> {
 
     if (timerId === "round") {
       this.startReview(state, now, null);
+      return { state };
+    }
+    if (timerId === "idle") {
+      if (state.phase === "ANSWERING") state.stopReleased = true;
       return { state };
     }
     if (timerId === "review") {
@@ -284,6 +389,19 @@ class StopPlugin implements GamePlugin<StopState> {
       return { state, roundOver: true };
     }
     return { state };
+  }
+
+  onPresence(state: StopState, seats: PlayerSeat[], now: number): ActionResult<StopState> {
+    if (state.finished) return { state };
+    state.seated = seats.map((seat) => seat.userId);
+    state.online = seats.filter((seat) => seat.connected).map((seat) => seat.userId);
+    for (const seat of seats) {
+      state.names[seat.userId] = seat.displayName;
+      if (state.players.includes(seat.userId)) continue;
+      state.players.push(seat.userId);
+      state.answers[seat.userId] = {};
+    }
+    return this.advance(state, now);
   }
 
   publicState(state: StopState, forUserId: string): unknown {
@@ -305,26 +423,32 @@ class StopPlugin implements GamePlugin<StopState> {
 
     if (state.phase === "ANSWERING") {
       return Object.assign({}, base, {
+        minAnswers: state.minAnswers,
+        stopReleased: state.stopReleased,
         myAnswers: Object.assign({}, state.answers[forUserId] ?? {}),
       });
     }
 
-    const votes: Record<string, number> = {};
-    for (let i = 0; i < state.votes.length; i += 1) {
-      const vote = state.votes[i];
-      const key = vote.target + "|" + vote.cat;
-      votes[key] = (votes[key] ?? 0) + 1;
-    }
     const answers: Record<string, Record<string, string>> = {};
     for (let i = 0; i < state.players.length; i += 1) {
       const userId = state.players[i];
       answers[userId] = Object.assign({}, state.answers[userId] ?? {});
     }
-    const myVotes = state.votes
-      .filter((vote) => vote.by === forUserId)
-      .map((vote) => ({ target: vote.target, cat: vote.cat, by: vote.by }));
+    const contests = openContests(state).map(({ cat, word, authors, against, favor, missing, annulled }) => ({
+      cat, authors, against, favor, missing, annulled,
+      myVote: state.votes.find((vote) => vote.by === forUserId && vote.cat === cat && vote.word === word)?.valid ?? null,
+    }));
 
-    return Object.assign({}, base, { answers, votes, myVotes });
+    return Object.assign({}, base, {
+      answers,
+      contests,
+      players: state.players.slice(),
+      names: Object.assign({}, state.names),
+      canVote: state.voters.includes(forUserId) && !state.finished,
+      voting: state.voters.filter((id) => state.online.includes(id)),
+      done: state.done.slice(),
+      breakdown: state.finished ? scoreRound(state).breakdown : null,
+    });
   }
 
   roundResult(state: StopState): RoundResult | null {

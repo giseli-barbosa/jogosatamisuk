@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import {
   GAME_META,
+  STOP_IDLE_SECONDS,
   type Ack,
   type RoomSettings,
   type RoomSnapshot,
@@ -242,6 +243,7 @@ interface Draft {
   turnSeconds: number;
   roundSeconds: number;
   reviewSeconds: number;
+  minAnswers: number;
   pairs: number;
   categories: string;
   seatsMax: number;
@@ -288,6 +290,11 @@ function readDraft(room: RoomSnapshot): Draft {
     turnSeconds: clamp(readNumber(settings, "turnSeconds", readNumber(defaults, "turnSeconds", 30)), 10, 60),
     roundSeconds: clamp(readNumber(settings, "roundSeconds", readNumber(defaults, "roundSeconds", 90)), 30, 180),
     reviewSeconds: clamp(readNumber(settings, "reviewSeconds", readNumber(defaults, "reviewSeconds", 30)), 10, 60),
+    minAnswers: clamp(
+      readNumber(settings, "minAnswers", readNumber(defaults, "minAnswers", 5)),
+      0,
+      readCategories(settings).length
+    ),
     pairs: clamp(readNumber(settings, "pairs", readNumber(defaults, "pairs", 12)), 6, 24),
     categories: readCategories(settings).join(", "),
     seatsMax: clamp(readNumber(settings, "seatsMax", room.maxPlayers), 2, 8),
@@ -396,6 +403,7 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
       payload.roundSeconds = clamp(draft.roundSeconds, 30, 180);
       payload.reviewSeconds = clamp(draft.reviewSeconds, 10, 60);
       payload.categories = categories;
+      payload.minAnswers = clamp(draft.minAnswers, 0, categories.length);
     } else {
       payload.pairs = clamp(draft.pairs, 6, 24);
       payload.turnSeconds = clamp(draft.turnSeconds, 10, 60);
@@ -427,6 +435,8 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
     window.setTimeout(() => URL.revokeObjectURL(url), 2000);
     notify("Tema exportado como JSON.", false);
   }
+
+  const categoryCount = parseCategories(draft.categories)?.length ?? 12;
 
   function stepper(
     label: string,
@@ -612,6 +622,12 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
                 className="mt-1 w-full accent-[color:var(--color-brass-500)]"
               />
             </div>
+            {stepper("Respostas para poder dizer STOP", Math.min(draft.minAnswers, categoryCount), 0, categoryCount, 1, (value) =>
+              patch({ minAnswers: value })
+            )}
+            <p className={mutedCls}>
+              Se ninguém escrever por {STOP_IDLE_SECONDS} segundos, o STOP é liberado sem esse mínimo.
+            </p>
             <div>
               <label htmlFor="categories" className={labelCls}>
                 Categorias (2 a 12, separadas por vírgula)

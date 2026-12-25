@@ -165,6 +165,7 @@ class RoomManager {
         seatHeldUntil: seat.seatHeldUntil,
       });
       this.broadcastLobby(io, room);
+      matchService.syncPresence(io, room);
       this.scheduleRemoval(io, room, userId, "player");
       return;
     }

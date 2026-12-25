@@ -44,6 +44,9 @@ export interface GamePlugin<S = unknown> {
 
   onTimer?(state: S, timerId: string, now: number): ActionResult<S>;
 
+  /** Alguém sentou, saiu, caiu ou voltou. `seats` traz quem está na mesa agora. */
+  onPresence?(state: S, seats: PlayerSeat[], now: number): ActionResult<S>;
+
   publicState(state: S, forUserId: string): unknown;
 
   roundResult(state: S): RoundResult | null;
