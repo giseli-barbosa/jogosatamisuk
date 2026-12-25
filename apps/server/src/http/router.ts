@@ -19,6 +19,7 @@ import {
   failKnown,
   failedLogins,
   limitByIp,
+  mailByIp,
   publicUser,
   readToken,
   requireSession,
@@ -71,6 +72,7 @@ function sendNewAccount(res: Response, result: Awaited<ReturnType<typeof account
 api.post(
   "/auth/register",
   authLimiter,
+  mailByIp,
   wrap(async (req, res) => {
     const parsed = accountSchema.extend({ next: accounts.nextSchema }).safeParse(req.body);
     if (!parsed.success) return failField(res, parsed.error);
@@ -84,6 +86,7 @@ api.post(
 
 api.post(
   "/auth/redeem",
+  // Sem mailByIp: o convite do admin já limita os usos, e numa festa todos têm o mesmo IP.
   authLimiter,
   wrap(async (req, res) => {
     const parsed = accountSchema.extend({ token: z.string().min(10).max(128) }).safeParse(req.body);
@@ -96,17 +99,40 @@ api.post(
   })
 );
 
+const linkToken = z.string().min(20).max(128);
+
+api.post(
+  "/auth/confirm-email/info",
+  limitByIp(20),
+  wrap(async (req, res) => {
+    const parsed = z.object({ token: linkToken }).safeParse(req.body);
+    if (!parsed.success) return fail(res, 400, "CONFIRM_INVALID");
+    try {
+      res.json({ ok: true, data: await accounts.describeConfirmation(parsed.data.token) });
+    } catch (error) {
+      failKnown(res, error);
+    }
+  })
+);
+
 api.post(
   "/auth/confirm-email",
   authLimiter,
   wrap(async (req, res) => {
-    const parsed = z.object({ token: z.string().min(20).max(128) }).safeParse(req.body);
-    if (!parsed.success) return fail(res, 400, "CONFIRM_INVALID");
+    const parsed = z.object({ token: linkToken, password: z.string().min(1).max(128) }).safeParse(req.body);
+    if (!parsed.success) {
+      const badToken = parsed.error.issues.some((issue) => issue.path[0] === "token");
+      return badToken ? fail(res, 400, "CONFIRM_INVALID") : fail(res, 401, "BAD_CREDENTIALS");
+    }
+    const { token, password } = parsed.data;
+    const key = "confirm:" + token;
+    if (failedLogins.blocked(key)) return fail(res, 429, "RATE_LIMITED");
     try {
-      const { session } = await accounts.confirmEmail(parsed.data.token, req.headers["user-agent"]);
+      const { session } = await accounts.confirmEmail(token, password, req.headers["user-agent"]);
       if (session) setSessionCookie(res, session.token, session.expiresAt);
       res.json({ ok: true, data: { signedIn: session !== null } });
     } catch (error) {
+      if ((error as { code?: unknown }).code === "BAD_CREDENTIALS") failedLogins.add(key);
       failKnown(res, error);
     }
   })
@@ -115,6 +141,7 @@ api.post(
 api.post(
   "/auth/resend-confirmation",
   authLimiter,
+  mailByIp,
   wrap(async (req, res) => {
     const parsed = z.object({ email: accounts.emailSchema, next: accounts.nextSchema }).safeParse(req.body);
     if (!parsed.success) return failField(res, parsed.error);
@@ -188,6 +215,7 @@ api.get("/auth/me", requireSession, (req, res) => {
 api.post(
   "/auth/forgot",
   authLimiter,
+  mailByIp,
   wrap(async (req, res) => {
     const parsed = z.object({ email: accounts.emailSchema }).safeParse(req.body);
     if (!parsed.success) {
@@ -307,6 +335,8 @@ api.post(
 api.post(
   "/me/credentials",
   authLimiter,
+  // Só a troca de e-mail gera mensagem para um endereço novo.
+  (req, res, next) => (req.body?.email ? mailByIp(req, res, next) : next()),
   wrap(async (req, res) => {
     const parsed = z
       .object({

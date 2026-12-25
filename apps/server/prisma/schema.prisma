@@ -18,6 +18,8 @@ model User {
   email          String?   @unique
   passwordHash   String?
   emailVerifiedAt DateTime?
+  // Endereço pedido num cadastro quando já era de outra conta; a resposta não pode revelar isso.
+  claimedEmail   String?
   // Conta nova que ainda não confirmou o e-mail: não pode entrar.
   mustVerifyEmail Boolean  @default(false)
   isActive       Boolean   @default(true)
@@ -79,6 +81,17 @@ model EmailVerification {
   usedAt    DateTime?
 
   @@index([userId])
+}
+
+// Um registro por e-mail enviado (ou em envio): base do limite por conta e do teto do dia.
+model EmailSend {
+  id        String   @id @default(cuid())
+  kind      String
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
 }
 
 model Invite {

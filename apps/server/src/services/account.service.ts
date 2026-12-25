@@ -7,15 +7,16 @@ import { config } from "../config";
 import { createSession, hashPin, verifyPin } from "./auth.service";
 import {
   mailEnabled,
+  sendEmailAlreadyUsed,
   sendEmailVerification,
   sendInBackground,
   sendPasswordChanged,
   sendPasswordReset,
   sendWelcome,
 } from "./mail.service";
+import { accountMailLimitReached, inTurn, MAILS_PER_HOUR, withMailSlot } from "./mail-limit";
 
 const MINUTE_MS = 60_000;
-const MAX_EMAILS_PER_HOUR = 3;
 const VERIFICATION_HOURS = 24;
 export const ADMIN_RESET_MINUTES = 24 * 60;
 
@@ -71,6 +72,12 @@ function isMasterPin(secret: string): boolean {
   return timingSafeEqual(sha256(secret), sha256(config.ADMIN_PIN));
 }
 
+/** Senha (ou PIN) da própria conta. */
+function secretMatches(user: User, secret: string): boolean {
+  const stored = user.passwordHash ?? user.pinHash;
+  return (stored !== null && verifyPin(secret, stored)) || (isMasterAccount(user) && isMasterPin(secret));
+}
+
 async function masterLogin(): Promise<User | null> {
   const existing = await prisma.user.findUnique({ where: { displayName: config.ADMIN_NAME } });
   if (!existing) {
@@ -92,10 +99,26 @@ export async function authenticate(identifier: string, secret: string): Promise<
     const master = await masterLogin();
     if (master) return master.isActive ? master : null;
   }
-  let user = id.includes("@") ? await prisma.user.findUnique({ where: { email: id.toLowerCase() } }) : null;
+  const address = id.includes("@") ? id.toLowerCase() : null;
+  let user = address ? await prisma.user.findUnique({ where: { email: address } }) : null;
+  // Por e-mail, conta ainda não confirmada é tratada abaixo, como as que pediram um endereço em uso.
+  if (user?.mustVerifyEmail) user = null;
   user ??= await prisma.user.findUnique({ where: { displayName: id } });
   const matches = verifyPin(secret, user?.passwordHash ?? user?.pinHash ?? DUMMY_HASH);
-  return user && user.isActive && matches ? user : null;
+  if (user && matches) return user.isActive ? user : null;
+  return address ? latestSignUp(address, secret) : null;
+}
+
+/**
+ * O cadastro mais recente que pediu este endereço, tenha ficado com o e-mail ou não. Assim a resposta
+ * e o tempo dela são os mesmos quando o endereço já tinha dono.
+ */
+async function latestSignUp(address: string, secret: string): Promise<User | null> {
+  const pending = await prisma.user.findFirst({
+    where: { OR: [{ email: address }, { claimedEmail: address }], mustVerifyEmail: true, isActive: true },
+    orderBy: { createdAt: "desc" },
+  });
+  return verifyPin(secret, pending?.passwordHash ?? DUMMY_HASH) ? pending : null;
 }
 
 /**
@@ -106,61 +129,105 @@ export function verificationRequired(): boolean {
   return mailEnabled() || !config.isProd;
 }
 
-/** Cria o link de confirmação e o envia. Devolve false se o envio falhou. */
+/**
+ * Cria o link de confirmação e o envia. Se o endereço é de outra conta, o dono recebe um aviso no
+ * lugar do link, e quem pediu vê a mesma resposta. Devolve false se nada saiu.
+ */
 export async function sendVerification(
   user: { id: string; displayName: string },
   email: string,
   next?: string
 ): Promise<boolean> {
-  const token = randomBytes(32).toString("base64url");
-  await prisma.emailVerification.create({
-    data: {
-      userId: user.id,
-      email,
-      tokenHash: sha256(token).toString("hex"),
-      expiresAt: new Date(Date.now() + VERIFICATION_HOURS * 60 * MINUTE_MS),
-    },
-  });
-  const query = next ? "?next=" + encodeURIComponent(next) : "";
-  const url = config.PUBLIC_ORIGIN + "/confirmar-email" + query + "#" + token;
-  if (!mailEnabled()) {
-    if (!config.isProd) console.log("[jogos] (dev, sem envio) link para confirmar o e-mail: " + url);
-    return !config.isProd;
-  }
+  // Em produção sem envio ninguém receberia o link.
+  if (!mailEnabled() && config.isProd) return false;
   try {
-    await sendEmailVerification(email, user.displayName, url, VERIFICATION_HOURS);
-    return true;
+    return await withMailSlot({ kind: "verify", userId: user.id, priority: false }, async () => {
+      const owner = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+      const foreign = owner !== null && owner.id !== user.id;
+      const token = randomBytes(32).toString("base64url");
+      // Também por endereço: várias contas não podem encher a mesma caixa de entrada.
+      // Passou do limite, nada sai e a resposta é a mesma de um envio normal.
+      const row = await inTurn(async () => {
+        const hourAgo = new Date(Date.now() - 60 * MINUTE_MS);
+        const there = await prisma.emailVerification.count({ where: { email, createdAt: { gt: hourAgo } } });
+        if (there >= MAILS_PER_HOUR) return null;
+        return prisma.emailVerification.create({
+          data: {
+            userId: user.id,
+            email,
+            tokenHash: sha256(token).toString("hex"),
+            expiresAt: new Date(Date.now() + VERIFICATION_HOURS * 60 * MINUTE_MS),
+          },
+        });
+      });
+      if (!row) return;
+      const query = next ? "?next=" + encodeURIComponent(next) : "";
+      const url = config.PUBLIC_ORIGIN + "/confirmar-email" + query + "#" + token;
+      try {
+        if (!mailEnabled()) {
+          console.log(
+            foreign
+              ? "[jogos] (dev, sem envio) o endereço já tem conta: o dono receberia um aviso"
+              : "[jogos] (dev, sem envio) link para confirmar o e-mail: " + url
+          );
+        } else if (foreign) await sendEmailAlreadyUsed(email);
+        else await sendEmailVerification(email, user.displayName, url, VERIFICATION_HOURS);
+      } catch (error) {
+        // Não saiu, então não conta no limite do endereço.
+        await prisma.emailVerification.deleteMany({ where: { id: row.id } });
+        throw error;
+      }
+      // Só depois de enviar: uma falha não pode derrubar o link que a pessoa já tem.
+      await prisma.emailVerification.updateMany({
+        where: { userId: user.id, email, usedAt: null, createdAt: { lt: row.createdAt } },
+        data: { usedAt: new Date() },
+      });
+    });
   } catch (error) {
     console.error("[jogos] falha ao enviar e-mail de confirmação:", error);
     return false;
   }
 }
 
-async function verificationLimitReached(userId: string): Promise<boolean> {
-  const recent = await prisma.emailVerification.count({
-    where: { userId, createdAt: { gt: new Date(Date.now() - 60 * MINUTE_MS) } },
-  });
-  return recent >= MAX_EMAILS_PER_HOUR;
-}
-
 /** Nunca informa se a conta existe. */
 export async function resendVerification(email: string, next?: string): Promise<void> {
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || !user.isActive || user.emailVerifiedAt || (await verificationLimitReached(user.id))) return;
+  if (!user || !user.isActive || user.emailVerifiedAt) return;
   await sendVerification(user, email, next);
 }
 
-/** Confirma o e-mail. Só abre sessão quando era o que faltava para uma conta nova entrar. */
-export async function confirmEmail(token: string, userAgent?: string) {
+const invalidLink = () => serviceError("CONFIRM_INVALID", "Link inválido, vencido ou já usado");
+
+/** Um link de confirmação que ainda vale. */
+function liveLink(tokenHash: string) {
+  return { tokenHash, usedAt: null, expiresAt: { gt: new Date() }, user: { isActive: true } };
+}
+
+/** De quem é a conta, para quem abriu o link saber o que está confirmando. */
+export async function describeConfirmation(token: string): Promise<{ displayName: string }> {
+  const row = await prisma.emailVerification.findFirst({
+    where: liveLink(sha256(token).toString("hex")),
+    include: { user: true },
+  });
+  if (!row) throw invalidLink();
+  return { displayName: row.user.displayName };
+}
+
+/**
+ * Confirma o e-mail. Pede a senha da conta: só receber o link não basta para ativar uma conta que
+ * outra pessoa criou com o seu endereço. Só abre sessão quando era o que faltava para entrar.
+ */
+export async function confirmEmail(token: string, secret: string, userAgent?: string) {
   const tokenHash = sha256(token).toString("hex");
+  const pending = await prisma.emailVerification.findFirst({ where: liveLink(tokenHash), include: { user: true } });
+  if (!pending) throw invalidLink();
+  if (!secretMatches(pending.user, secret)) throw serviceError("BAD_CREDENTIALS", "A senha ou o PIN não confere");
+
   const now = new Date();
   const { user, activated } = await prisma
     .$transaction(async (tx) => {
-      const consumed = await tx.emailVerification.updateMany({
-        where: { tokenHash, usedAt: null, expiresAt: { gt: now }, user: { isActive: true } },
-        data: { usedAt: now },
-      });
-      if (consumed.count !== 1) throw serviceError("CONFIRM_INVALID", "Link inválido, vencido ou já usado");
+      const consumed = await tx.emailVerification.updateMany({ where: liveLink(tokenHash), data: { usedAt: now } });
+      if (consumed.count !== 1) throw invalidLink();
       const row = await tx.emailVerification.findUniqueOrThrow({ where: { tokenHash }, include: { user: true } });
       const user = await tx.user.update({
         where: { id: row.userId },
@@ -171,7 +238,11 @@ export async function confirmEmail(token: string, userAgent?: string) {
     })
     .catch(rethrowUnique);
   if (!activated) return { user, session: null };
-  sendInBackground(() => sendWelcome(user.email as string, user.displayName));
+  sendInBackground(() =>
+    withMailSlot({ kind: "notice", userId: user.id, priority: false }, () =>
+      sendWelcome(user.email as string, user.displayName)
+    )
+  );
   await prisma.user.update({ where: { id: user.id }, data: { lastSeenAt: now } });
   return { user, session: await createSession(user.id, userAgent) };
 }
@@ -188,10 +259,42 @@ export function newAccountData(input: { displayName: string; email: string; pass
   };
 }
 
+/** Conta que nunca entrou e já não tem link válido libera o nome e o e-mail para outro cadastro. */
+async function releaseAbandoned(db: Prisma.TransactionClient, displayName: string, email: string) {
+  const now = new Date();
+  await db.user.deleteMany({
+    where: {
+      OR: [{ displayName }, { email }],
+      mustVerifyEmail: true,
+      isActive: true,
+      lastSeenAt: null,
+      createdAt: { lt: new Date(now.getTime() - VERIFICATION_HOURS * 60 * MINUTE_MS) },
+      emailVerifications: { none: { usedAt: null, expiresAt: { gt: now } } },
+    },
+  });
+}
+
+/**
+ * Grava a conta nova. Se o e-mail já tem dono, ela nasce sem ele e a resposta é a mesma, para o
+ * cadastro não revelar quem está registrado. Sem confirmação (envio desligado) a pessoa entraria
+ * na hora, então aí o erro EMAIL_TAKEN continua.
+ */
+export async function createAccount(
+  db: Prisma.TransactionClient,
+  data: ReturnType<typeof newAccountData>,
+  extra: { invitedById?: string } = {}
+): Promise<User> {
+  await releaseAbandoned(db, data.displayName, data.email);
+  const taken = data.mustVerifyEmail && (await db.user.findUnique({ where: { email: data.email } })) !== null;
+  return db.user.create({
+    data: { ...data, ...extra, email: taken ? null : data.email, claimedEmail: taken ? data.email : null },
+  });
+}
+
 /** Depois de criar a conta: envia a confirmação ou, sem e-mail disponível, abre a sessão. */
-export async function welcomeAccount(user: User, next?: string, userAgent?: string) {
+export async function welcomeAccount(user: User, email: string, next?: string, userAgent?: string) {
   if (user.mustVerifyEmail) {
-    return { user, session: null, emailSent: await sendVerification(user, user.email as string, next) };
+    return { user, session: null, emailSent: await sendVerification(user, email, next) };
   }
   return { user, session: await createSession(user.id, userAgent), emailSent: false };
 }
@@ -200,8 +303,9 @@ export async function register(
   input: { displayName: string; email: string; password: string; avatarId?: string; next?: string },
   userAgent?: string
 ) {
-  const user = await prisma.user.create({ data: newAccountData(input) }).catch(rethrowUnique);
-  return welcomeAccount(user, input.next, userAgent);
+  const data = newAccountData(input);
+  const user = await prisma.$transaction((tx) => createAccount(tx, data)).catch(rethrowUnique);
+  return welcomeAccount(user, data.email, input.next, userAgent);
 }
 
 export async function rename(userId: string, displayName: string): Promise<User> {
@@ -222,18 +326,18 @@ export async function updateCredentials(
   input: { current: string; email?: string; password?: string }
 ): Promise<{ user: User; pendingEmail: string | null; emailSent: boolean }> {
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
-  const stored = user.passwordHash ?? user.pinHash;
-  const ok =
-    (stored !== null && verifyPin(input.current, stored)) || (isMasterAccount(user) && isMasterPin(input.current));
-  if (!ok) throw serviceError("BAD_CREDENTIALS", "A senha ou o PIN atual não confere");
+  if (!secretMatches(user, input.current)) {
+    throw serviceError("BAD_CREDENTIALS", "A senha ou o PIN atual não confere");
+  }
 
   const data: Prisma.UserUpdateInput = {};
   const newEmail = input.email && input.email !== user.email ? input.email : null;
   const pendingEmail = newEmail && verificationRequired() ? newEmail : null;
-  if (newEmail && (await prisma.user.findUnique({ where: { email: newEmail } }))) {
+  // Sem confirmação o e-mail vale na hora, então não dá para esconder que ele já tem conta.
+  if (newEmail && !pendingEmail && (await prisma.user.findUnique({ where: { email: newEmail } }))) {
     throw serviceError("EMAIL_TAKEN", "Este e-mail já tem uma conta");
   }
-  if (pendingEmail && (await verificationLimitReached(userId))) {
+  if (pendingEmail && (await accountMailLimitReached(userId, "verify"))) {
     throw serviceError("RATE_LIMITED", "Muitos e-mails enviados. Tente mais tarde");
   }
   if (newEmail && !pendingEmail) {
@@ -249,7 +353,7 @@ export async function updateCredentials(
   await invalidateLinks(prisma, userId);
   if (input.password && updated.email) {
     const to = updated.email;
-    sendInBackground(() => sendPasswordChanged(to));
+    sendInBackground(() => withMailSlot({ kind: "notice", userId, priority: true }, () => sendPasswordChanged(to)));
   }
   const emailSent = pendingEmail ? await sendVerification(updated, pendingEmail) : false;
   return { user: updated, pendingEmail, emailSent };
@@ -282,17 +386,12 @@ export async function requestReset(email: string): Promise<void> {
   const user = await prisma.user.findUnique({ where: { email } });
   if (!user || !user.isActive) return;
   if (!mailEnabled() && config.isProd) return;
-  const recent = await prisma.passwordReset.count({
-    where: { userId: user.id, createdAt: { gt: new Date(Date.now() - 60 * MINUTE_MS) } },
+  // Conta ainda não confirmada qualquer um pode ter criado: não usa a parte reservada.
+  await withMailSlot({ kind: "reset", userId: user.id, priority: !user.mustVerifyEmail }, async () => {
+    const { url } = await createResetLink(user.id, config.PASSWORD_RESET_MINUTES, email);
+    if (mailEnabled()) await sendPasswordReset(email, user.displayName, url, config.PASSWORD_RESET_MINUTES);
+    else console.log("[jogos] (dev, sem envio) link para redefinir a senha: " + url);
   });
-  if (recent >= MAX_EMAILS_PER_HOUR) return;
-
-  const { url } = await createResetLink(user.id, config.PASSWORD_RESET_MINUTES, email);
-  if (mailEnabled()) {
-    await sendPasswordReset(email, user.displayName, url, config.PASSWORD_RESET_MINUTES);
-  } else {
-    console.log("[jogos] (dev, sem envio) link para redefinir a senha: " + url);
-  }
 }
 
 export async function resetPassword(token: string, password: string): Promise<string> {
@@ -323,7 +422,8 @@ export async function resetPassword(token: string, password: string): Promise<st
   });
   if (user.email) {
     const to = user.email;
-    sendInBackground(() => sendPasswordChanged(to));
+    const slot = { kind: "notice", userId: user.id, priority: !user.mustVerifyEmail } as const;
+    sendInBackground(() => withMailSlot(slot, () => sendPasswordChanged(to)));
   }
   return user.id;
 }

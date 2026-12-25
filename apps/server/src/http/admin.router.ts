@@ -81,6 +81,7 @@ adminRouter.get(
           email: true,
           emailVerifiedAt: true,
           mustVerifyEmail: true,
+          claimedEmail: true,
           role: true,
           isActive: true,
           createdAt: true,

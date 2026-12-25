@@ -122,6 +122,11 @@ class HitCounter {
   clear(key: string): void {
     this.hits.delete(key);
   }
+
+  undo(key: string): void {
+    const entry = this.hits.get(key);
+    if (entry && entry.count > 0) entry.count -= 1;
+  }
 }
 
 export function limitByIp(max: number, windowMs = 60_000): RequestHandler {
@@ -138,6 +143,24 @@ export function limitByIp(max: number, windowMs = 60_000): RequestHandler {
 }
 
 export const authLimiter = limitByIp(10);
+
+// Pedidos que podem gerar e-mail, por IP: uma pessoa sozinha não gasta a cota do dia.
+const mailPerHour = new HitCounter(10, 60 * 60_000);
+const mailPerDay = new HitCounter(20, 24 * 60 * 60_000);
+
+export const mailByIp: RequestHandler = (req, res, next) => {
+  const key = req.ip ?? "unknown";
+  if (mailPerHour.blocked(key) || mailPerDay.blocked(key)) return fail(res, 429, "RATE_LIMITED");
+  mailPerHour.add(key);
+  mailPerDay.add(key);
+  // Pedido recusado não gera e-mail, então não conta.
+  res.on("finish", () => {
+    if (res.statusCode < 400) return;
+    mailPerHour.undo(key);
+    mailPerDay.undo(key);
+  });
+  next();
+};
 
 // Erros de senha por conta, para que trocar de IP não ajude a adivinhar um PIN.
 export const failedLogins = new HitCounter(20, 15 * 60_000);

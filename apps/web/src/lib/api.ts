@@ -29,6 +29,7 @@ export interface AdminUser {
   email: string | null;
   emailVerifiedAt: string | null;
   mustVerifyEmail: boolean;
+  claimedEmail: string | null;
   isMaster: boolean;
   role: "ADMIN" | "PLAYER";
   isActive: boolean;
@@ -175,8 +176,13 @@ export function register(input: {
   return apiPost("auth/register", input);
 }
 
-export function confirmEmail(token: string): Promise<{ signedIn: boolean }> {
-  return apiPost("auth/confirm-email", { token });
+/** De quem é a conta que o link confirma. */
+export function describeConfirmation(token: string): Promise<{ displayName: string }> {
+  return apiPost("auth/confirm-email/info", { token });
+}
+
+export function confirmEmail(token: string, password: string): Promise<{ signedIn: boolean }> {
+  return apiPost("auth/confirm-email", { token, password });
 }
 
 export async function resendConfirmation(email: string, next?: string): Promise<void> {

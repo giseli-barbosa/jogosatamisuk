@@ -1,7 +1,7 @@
 // apps/server/src/services/invite.service.ts
 import { randomBytes } from "node:crypto";
 import { prisma } from "../db/client";
-import { newAccountData, rethrowUnique, serviceError, welcomeAccount } from "./account.service";
+import { createAccount, newAccountData, rethrowUnique, serviceError, welcomeAccount } from "./account.service";
 
 export interface CreateInviteInput {
   label?: string;
@@ -53,18 +53,12 @@ export async function redeemInvite(input: RedeemInviteInput, userAgent?: string)
     if (consumed.count !== 1) {
       throw serviceError("INVITE_INVALID", "Convite inválido, expirado ou esgotado");
     }
-    try {
-      const created = await tx.user.create({
-        data: { ...account, invitedById: invite.createdById },
-      });
-      await tx.inviteRedemption.create({ data: { inviteId: invite.id, userId: created.id } });
-      return created;
-    } catch (error) {
-      return rethrowUnique(error);
-    }
-  });
+    const created = await createAccount(tx, account, { invitedById: invite.createdById });
+    await tx.inviteRedemption.create({ data: { inviteId: invite.id, userId: created.id } });
+    return created;
+  }).catch(rethrowUnique);
 
-  return welcomeAccount(user, undefined, userAgent);
+  return welcomeAccount(user, account.email, undefined, userAgent);
 }
 
 export async function listInvites() {

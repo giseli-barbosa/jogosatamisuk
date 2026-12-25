@@ -134,7 +134,7 @@ export function sendEmailVerification(to: string, name: string, url: string, hou
   return send(to, {
     subject: "Confirme seu e-mail",
     title: "Confirme seu e-mail",
-    paragraphs: [`Olá, ${name}! Falta só confirmar que este e-mail é seu.`, `O link vale por ${hours} horas.`],
+    paragraphs: [`Olá, ${name}! Falta só confirmar que este e-mail é seu.`, `O link vale por ${hours} horas. Para confirmar, a página pede a senha da conta.`],
     button: { label: "Confirmar e-mail", url },
     footer: "Se você não fez este pedido, ignore esta mensagem e não abra o link.",
   });
@@ -149,6 +149,20 @@ export function sendWelcome(to: string, name: string): Promise<void> {
   });
 }
 
+/** Vai para o dono do endereço quando alguém tenta usá-lo em outra conta. */
+export function sendEmailAlreadyUsed(to: string): Promise<void> {
+  return send(to, {
+    subject: "Este e-mail já tem uma conta",
+    title: "Você já tem uma conta",
+    paragraphs: [
+      "Alguém tentou usar este e-mail em um cadastro.",
+      "Se foi você, entre com a sua senha. Se não lembra dela, crie uma nova.",
+    ],
+    button: { label: "Criar nova senha", url: config.PUBLIC_ORIGIN + "/esqueci-senha" },
+    footer: "Se não foi você, ignore esta mensagem: nada mudou na sua conta.",
+  });
+}
+
 export function sendPasswordChanged(to: string): Promise<void> {
   return send(to, {
     subject: "Sua senha foi alterada",
@@ -159,7 +173,7 @@ export function sendPasswordChanged(to: string): Promise<void> {
 }
 
 /** Para avisos que não podem atrasar nem derrubar a ação principal. */
-export function sendInBackground(sending: () => Promise<void>): void {
+export function sendInBackground(sending: () => Promise<unknown>): void {
   if (!mailEnabled()) return;
   sending().catch((error) => console.error("[jogos] falha ao enviar e-mail:", error));
 }

@@ -22,7 +22,7 @@ globalThis.fetch = async (input, init) => {
 };
 
 let app: Awaited<ReturnType<typeof startServer>>;
-before(async () => { app = await startServer({ RESEND_API_KEY: "re_teste" }); });
+before(async () => { app = await startServer({ RESEND_API_KEY: "re_teste", MAIL_DAILY_LIMIT: "1000" }); });
 afterEach(() => { sent = []; answer = accept; });
 after(async () => {
   await app.stop();
@@ -52,7 +52,8 @@ test("com a chave, o cadastro envia a confirmação e, depois de confirmar, as b
   assert.match(mail.text, /24 horas/);
   const token = /\/confirmar-email#([\w-]{43})/.exec(mail.text)![1];
   assert.ok(mail.html.includes(token));
-  assert.equal((await app.post("/auth/confirm-email", { token })).body.data.signedIn, true);
+  const confirmed = await app.post("/auth/confirm-email", { token, password: "girassol-9" });
+  assert.equal(confirmed.body.data.signedIn, true);
   await received(email, /Boas-vindas/);
 });
 
@@ -87,6 +88,64 @@ test("recusa definitiva não é repetida; a conta fica criada, a resposta avisa 
   const logged = log.mock.calls.flatMap((call) => call.arguments).map(String).join(" ");
   assert.match(logged, /403 validation_error domain is not verified/);
   assert.doesNotMatch(logged, /re_teste/);
+});
+
+const pause = () => new Promise((resolve) => setTimeout(resolve, 500));
+const count = (to: string, subject: RegExp) =>
+  sent.filter(({ mail }) => mail.to.includes(to) && subject.test(mail.subject)).length;
+
+test("pedidos simultâneos não furam o limite de 3 por hora", async () => {
+  const email = "alvo@example.com";
+  await signUp("Alvo", email);
+  const rosa = await app.account("Rosa");
+  await Promise.all(Array.from({ length: 8 }, () => app.post("/auth/resend-confirmation", { email })));
+  await Promise.all(Array.from({ length: 8 }, () => app.post("/auth/forgot", { email: rosa.email })));
+  await pause();
+  assert.equal(count(email, /Confirme/), 3, "o do cadastro e mais dois");
+  assert.equal(count(rosa.email, /Redefinir/), 3);
+});
+
+test("envio recusado pelo Resend não gasta a cota da conta", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  answer = () => Response.json({ name: "daily_quota_exceeded" }, { status: 429 });
+  const email = "nico@example.com";
+  await signUp("Nico", email);
+  for (let i = 0; i < 3; i += 1) await app.post("/auth/resend-confirmation", { email });
+  await pause();
+  sent = [];
+  answer = accept;
+  await app.post("/auth/resend-confirmation", { email });
+  await received(email, /Confirme/);
+});
+
+test("reenvio que falha não derruba o link que a pessoa já tem", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const email = "pia@example.com";
+  await signUp("Pia", email);
+  const { mail } = await received(email, /Confirme/);
+  const token = /\/confirmar-email#([\w-]{43})/.exec(mail.text)![1];
+  answer = () => Response.json({ name: "validation_error" }, { status: 403 });
+  await app.post("/auth/resend-confirmation", { email });
+  await pause();
+  assert.equal((await app.post("/auth/confirm-email", { token, password: "girassol-9" })).status, 200);
+});
+
+test("endereço que já tem conta recebe um aviso, não um link", async () => {
+  const owner = await app.account("Sol");
+  sent = [];
+  assert.equal((await signUp("Curiosa", owner.email)).body.data.emailSent, true);
+  const { mail } = await received(owner.email, /já tem uma conta/);
+  assert.match(mail.text, /\/esqueci-senha/);
+  assert.doesNotMatch(mail.text, /confirmar-email/);
+});
+
+test("cadastros repetidos com o endereço de outra pessoa não enchem a caixa dela", async () => {
+  const owner = await app.account("Lia"); // o cadastro dela já é a primeira mensagem da hora
+  sent = [];
+  const replies = await Promise.all([0, 1, 2, 3, 4].map((n) => signUp("Chato" + n, owner.email)));
+  assert.deepEqual(replies.map((reply) => reply.body.data.emailSent), [true, true, true, true, true]);
+  await pause();
+  assert.equal(count(owner.email, /já tem uma conta/), 2);
 });
 
 test("o painel sabe que o envio está ligado", async () => {

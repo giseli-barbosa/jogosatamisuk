@@ -31,6 +31,7 @@ export async function startServer(env: Record<string, string> = {}) {
     TOKEN_TTL_DAYS: "30",
     RESEND_API_KEY: "",
     MAIL_FROM: "",
+    MAIL_DAILY_LIMIT: "",
     ...env,
   });
   const server = path.resolve(__dirname, "..");
