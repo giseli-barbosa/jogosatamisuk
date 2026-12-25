@@ -31,7 +31,7 @@ export function TurnBanner({ name, mine, finished, finishedLabel, deadlineAt, tu
   return (
     <div
       className={
-        "flex w-full items-center justify-center gap-3 rounded-2xl border-2 bg-[color:var(--color-felt-900)]/70 px-4 py-2 text-[color:var(--color-paper)] transition " +
+        "flex w-full items-center justify-center gap-2 rounded-2xl border-2 bg-[color:var(--color-felt-900)]/70 px-3 py-2 sm:gap-3 text-[color:var(--color-paper)] transition " +
         (active && mine
           ? "border-[color:var(--color-brass-500)] shadow-[0_0_18px_var(--color-brass-500)]"
           : "border-[color:var(--color-brass-500)]/30")
@@ -49,13 +49,13 @@ export function TurnBanner({ name, mine, finished, finishedLabel, deadlineAt, tu
         ) : !active ? (
           "Aguardando"
         ) : mine ? (
-          <b className="rounded-lg bg-[color:var(--color-brass-500)] px-3 py-1 font-display text-xl font-black text-[color:var(--color-ink)]">
+          <b className="inline-block rounded-lg bg-[color:var(--color-brass-500)] px-2.5 py-0.5 font-display text-lg font-black leading-tight text-[color:var(--color-ink)] sm:text-xl">
             Sua vez, {name}!
           </b>
         ) : (
           <>
             Vez de{" "}
-            <b className="font-display text-xl font-black text-[color:var(--color-brass-300)] underline decoration-2 underline-offset-4">
+            <b className="font-display text-lg font-black text-[color:var(--color-brass-300)] sm:text-xl underline decoration-2 underline-offset-4">
               {name}
             </b>
           </>
