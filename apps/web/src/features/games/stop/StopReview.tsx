@@ -21,10 +21,14 @@ export interface StopReviewProps {
 
 const focusCls =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-brass-300)]";
-const voteCls = "min-h-10 rounded-lg border px-3 text-sm font-bold transition " + focusCls + " ";
+const voteCls = "min-h-10 rounded-lg border font-bold transition " + focusCls + " ";
 const chosenCls = "border-transparent bg-[color:var(--color-brass-500)] text-[color:var(--color-ink)]";
 const idleCls =
   "border-[color:var(--color-brass-500)]/60 text-[color:var(--color-paper)] hover:bg-[color:var(--color-felt-500)]";
+
+function votes(count: number): string {
+  return count === 1 ? "1 voto" : count + " votos";
+}
 
 export function StopReview({ state, me, act }: StopReviewProps) {
   const categories: string[] = Array.isArray(state.categories) ? state.categories : [];
@@ -39,20 +43,29 @@ export function StopReview({ state, me, act }: StopReviewProps) {
     ? contests.filter((contest) => contest.myVote === null && !contest.authors.includes(String(me))).length
     : 0;
 
+  let notice = "Os jogadores estão conferindo as palavras.";
+  if (finished) notice = "Resultado da rodada";
+  else if (waiting > 0) notice = waiting === 1 ? "1 palavra espera o seu voto" : waiting + " palavras esperam o seu voto";
+  else if (canVote) notice = "Alguma palavra não vale? Conteste.";
+
   const wordOf = (userId: string, category: string) => String(state.answers?.[userId]?.[category] ?? "");
 
   return (
     <div className="flex flex-col gap-4 text-[color:var(--color-paper)]">
-      {waiting > 0 && (
-        <p
-          role="status"
-          className="sticky top-2 z-10 rounded-xl bg-[color:var(--color-brass-500)] px-4 py-2 text-center text-sm font-bold text-[color:var(--color-ink)] shadow-lg"
-        >
-          {waiting === 1 ? "1 palavra espera o seu voto" : waiting + " palavras esperam o seu voto"}
-        </p>
-      )}
+      {/* Sempre presente, para as palavras não mudarem de lugar. Ao rolar, para logo abaixo do cabeçalho do site. */}
+      <p
+        role="status"
+        className={
+          "rounded-xl px-4 py-2 text-center text-sm font-bold " +
+          (waiting > 0
+            ? "sticky top-[6.5rem] z-10 bg-[color:var(--color-brass-500)] text-[color:var(--color-ink)] shadow-lg sm:top-[4.5rem]"
+            : "bg-[color:var(--color-felt-900)]/40")
+        }
+      >
+        {notice}
+      </p>
 
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {categories.map((category) => (
           <section
             key={category}
@@ -72,67 +85,79 @@ export function StopReview({ state, me, act }: StopReviewProps) {
                 const target = { targetUserId: userId, category };
                 const points = Number(state.breakdown?.[userId]?.[category] ?? 0);
                 return (
-                  <li key={userId} className="py-2">
-                    <div className="flex items-center gap-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs opacity-75">
+                  <li key={userId} className="flex items-center gap-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="flex gap-1 text-xs">
+                        <span className="truncate opacity-75">
                           {name}
                           {userId === me ? " (você)" : ""}
-                        </p>
-                        <p
-                          className={
-                            "break-words text-lg font-bold leading-tight " +
-                            (word.length === 0 ? "opacity-40" : contest?.annulled ? "line-through opacity-60" : "")
-                          }
-                        >
-                          {word.length > 0 ? word : "—"}
-                        </p>
-                      </div>
-                      {finished && word.length > 0 && (
-                        <span className="shrink-0 rounded-full border border-[color:var(--color-brass-500)]/60 px-2.5 py-0.5 text-sm font-bold">
-                          {contest?.annulled ? "anulada" : points + " pts"}
                         </span>
-                      )}
-                      {votable && !contest && (
-                        <button
-                          type="button"
-                          onClick={() => act({ type: "challenge", ...target })}
-                          aria-label={"Contestar “" + word + "”, de " + name + ", em " + category}
-                          className={voteCls + "shrink-0 " + idleCls}
-                        >
-                          Contestar
-                        </button>
-                      )}
+                        {contest && !finished && (
+                          <b className="shrink-0 text-[color:var(--color-brass-300)]">
+                            {contest.annulled
+                              ? "· caindo"
+                              : (contest.missing === 1 ? "· falta 1" : "· faltam " + contest.missing) + " para cair"}
+                          </b>
+                        )}
+                      </p>
+                      <p
+                        className={
+                          "break-words text-base font-bold leading-tight sm:text-lg " +
+                          (word.length === 0 ? "opacity-40" : contest?.annulled ? "line-through opacity-60" : "")
+                        }
+                      >
+                        {word.length > 0 ? word : "—"}
+                      </p>
                     </div>
 
-                    {contest && !finished && (
-                      <div className="mt-2 rounded-xl bg-[color:var(--color-brass-500)]/15 p-2">
-                        <p className="text-xs">
-                          <b>{contest.annulled ? "Por enquanto, cai." : "Em votação."}</b> Não vale: {contest.against} · Vale:{" "}
-                          {contest.favor}
-                          {contest.missing > 0 &&
-                            (contest.missing === 1 ? " · falta 1 voto para cair" : " · faltam " + contest.missing + " votos para cair")}
-                        </p>
-                        {votable && (
-                          <div className="mt-2 flex gap-2" role="group" aria-label={"Voto sobre “" + word + "”, de " + name}>
-                            <button
-                              type="button"
-                              aria-pressed={contest.myVote === true}
-                              onClick={() => act({ type: "vote", ...target, valid: true })}
-                              className={voteCls + "flex-1 " + (contest.myVote === true ? chosenCls : idleCls)}
-                            >
-                              ✓ Vale
-                            </button>
-                            <button
-                              type="button"
-                              aria-pressed={contest.myVote === false}
-                              onClick={() => act({ type: "vote", ...target, valid: false })}
-                              className={voteCls + "flex-1 " + (contest.myVote === false ? chosenCls : idleCls)}
-                            >
-                              ✗ Não vale
-                            </button>
+                    {/* Largura fixa: a votação ocupa o lugar do “Contestar” sem mexer nas outras linhas. */}
+                    {word.length > 0 && (
+                      <div className="flex w-[7.5rem] shrink-0 justify-end gap-1.5">
+                        {finished ? (
+                          <span className="rounded-full border border-[color:var(--color-brass-500)]/60 px-2.5 py-0.5 text-sm font-bold">
+                            {contest?.annulled ? "anulada" : points + " pts"}
+                          </span>
+                        ) : votable && contest ? (
+                          <div className="flex w-full gap-1.5" role="group" aria-label={"Voto sobre “" + word + "”, de " + name}>
+                            {[true, false].map((valid) => {
+                              const label = valid ? "Vale" : "Não vale";
+                              const count = valid ? contest.favor : contest.against;
+                              return (
+                                <button
+                                  key={label}
+                                  type="button"
+                                  aria-label={label + ", " + votes(count)}
+                                  aria-pressed={contest.myVote === valid}
+                                  onClick={() => act({ type: "vote", ...target, valid })}
+                                  className={
+                                    voteCls +
+                                    (valid ? "flex-1 " : "w-[4.25rem] ") +
+                                    "text-xs leading-tight " +
+                                    (contest.myVote === valid ? chosenCls : idleCls)
+                                  }
+                                >
+                                  {label}
+                                  <span className="block">{(valid ? "✓ " : "✗ ") + count}</span>
+                                </button>
+                              );
+                            })}
                           </div>
-                        )}
+                        ) : votable ? (
+                          <button
+                            type="button"
+                            onClick={() => act({ type: "challenge", ...target })}
+                            aria-label={"Contestar “" + word + "”, de " + name + ", em " + category}
+                            className={voteCls + "px-3 text-sm " + idleCls}
+                          >
+                            Contestar
+                          </button>
+                        ) : contest ? (
+                          <p className="text-right text-xs leading-tight">
+                            Vale: <b>{contest.favor}</b>
+                            <br />
+                            Não vale: <b>{contest.against}</b>
+                          </p>
+                        ) : null}
                       </div>
                     )}
                   </li>

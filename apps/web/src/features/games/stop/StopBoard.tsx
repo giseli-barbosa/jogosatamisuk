@@ -120,7 +120,9 @@ export function StopBoard({ state, me, send, players }: StopBoardProps) {
           {String(state.letter ?? "")}
         </motion.div>
         <div className="flex items-center gap-2">
-          <CountdownRing secs={remaining} total={phase === "ANSWERING" ? Number(state.roundSeconds ?? 90) : Number(state.reviewSeconds ?? 30)} size={38} />
+          {!finished && (
+            <CountdownRing secs={remaining} total={phase === "ANSWERING" ? Number(state.roundSeconds ?? 90) : Number(state.reviewSeconds ?? 30)} size={38} />
+          )}
           <div className="text-right text-sm text-[color:var(--color-paper)]">
             <p className="font-semibold">Rodada {Number(state.roundIndex ?? 1)}</p>
             <p>
