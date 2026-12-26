@@ -23,6 +23,8 @@ model User {
   // Conta nova que ainda não confirmou o e-mail: não pode entrar.
   mustVerifyEmail Boolean  @default(false)
   isActive       Boolean   @default(true)
+  // Escrito pelo administrador ao desativar; a pessoa só o vê quando acerta a senha.
+  deactivationReason String?
   createdAt      DateTime  @default(now())
   lastSeenAt     DateTime?
   invitedById    String?
@@ -92,6 +94,27 @@ model EmailSend {
 
   @@index([createdAt])
   @@index([userId, createdAt])
+}
+
+// Registro do painel. Guarda os nomes, sem relação com User, para continuar legível depois.
+// Nunca recebe tokens, links, senhas nem e-mails.
+model AdminAction {
+  id         String   @id @default(cuid())
+  actorId    String
+  actorName  String
+  action     String
+  targetId   String?
+  targetName String?
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+// Opções do site que o administrador muda pelo painel.
+model Setting {
+  key   String @id
+  value String
 }
 
 model Invite {
