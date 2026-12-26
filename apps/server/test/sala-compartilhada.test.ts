@@ -142,11 +142,14 @@ test("quem sai enquanto a partida é criada não deixa o outro num treino sem av
   const { rooms } = await import("../src/realtime/rooms/RoomManager");
   const { matchService } = await import("../src/services/match.service");
   const room = rooms.roomOf(host.id)!;
-  const io = { to: () => ({ emit() {} }), in: () => ({ socketsLeave() {} }) } as any;
+  const lobbies: any[] = [];
+  const emitted = (event: string, data: any) => void (event === "lobby:updated" && lobbies.push(data));
+  const io = { to: () => ({ emit: emitted }), in: () => ({ socketsLeave() {} }) } as any;
   const starting = matchService.start(io, room);
   rooms.leave(io, people[1].id);
   await assert.rejects(starting, { code: "SOLO_CONFIRM" });
   assert.deepEqual([room.phase, room.starting, room.match], ["LOBBY", false, null]);
+  assert.equal(lobbies.at(-1).canStart, true, "o botão de iniciar volta a funcionar");
 });
 
 test("quem saiu ou recarregou no meio volta ao próprio lugar, com os pontos", async () => {
@@ -317,6 +320,27 @@ test("com espectadores desativados, quem é convidado durante o treino senta e j
   assert.equal((await emit(guest.socket, "room:join", { roomCode: code })).data.role, "player");
   await until(() => host.seen.game.state.correctBy[guest.id] === 0, "entra na rodada");
   assert.equal(host.seen.game.practice, true, "e a partida continua treino");
+});
+
+test("quem é expulso no meio da partida só volta à mesa se o anfitrião chamar", async () => {
+  for (const allowSpectators of [true, false]) {
+    const { code, host, people } = await table("forca", 2, { allowSpectators });
+    await start(people);
+    const out = people[1];
+    assert.equal((await emit(host.socket, "lobby:kick", { userId: out.id })).ok, true);
+    const back = await emit(out.socket, "room:join", { roomCode: code });
+    if (!allowSpectators) {
+      assert.equal(back.error.code, "MATCH_IN_PROGRESS");
+      continue;
+    }
+    assert.equal(back.data.role, "spectator");
+    assert.equal((await emit(out.socket, "room:sit")).error.code, "OUT_OF_MATCH");
+    await wait(600);
+    assert.equal((await emit(host.socket, "lobby:promote", { userId: out.id })).ok, true);
+    await wait(1500);
+    assert.equal((await emit(out.socket, "room:watch")).ok, true);
+    assert.equal((await emit(out.socket, "room:sit")).ok, true, "depois de chamado, senta normalmente");
+  }
 });
 
 test("encerrar duas vezes ao mesmo tempo termina a partida uma vez só", async () => {

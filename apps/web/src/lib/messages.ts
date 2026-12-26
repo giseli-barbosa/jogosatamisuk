@@ -28,6 +28,7 @@ const MESSAGES: Record<string, string> = {
   MATCH_IN_PROGRESS: "A partida já começou e a sala não aceita espectadores.",
   ALREADY_IN_ROOM: "Você ainda está em outra sala.",
   ADMIN_CLOSED: "A sala foi encerrada pelo administrador.",
+  OUT_OF_MATCH: "O anfitrião tirou você desta partida. Espere a próxima ou peça para ele chamar você.",
   KICKED: "O anfitrião removeu você da sala.",
   SPECTATORS_DISABLED: "O anfitrião desativou os espectadores.",
   EMPTY_TTL: "A sala foi fechada por falta de jogadores.",

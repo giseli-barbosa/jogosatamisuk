@@ -164,16 +164,20 @@ class MatchService {
         await prisma.match.update({ where: { id: match.id }, data: { status: "ABORTED", endedAt: new Date() } });
         throw error;
       }
-    } finally {
+    } catch (error) {
+      // Avisos enviados durante a gravação diziam que não dava para iniciar.
       room.starting = false;
+      if (!room.closed) this.emitLobby(io, room);
+      throw error;
     }
+    room.starting = false;
     const totals: Record<string, number> = {};
     const names: Record<string, string> = {};
     for (const seat of connected) {
       totals[seat.userId] = 0;
       names[seat.userId] = seat.displayName;
     }
-    room.match = { matchId: match.id, roundIndex: 0, state: null, totals, names, practice: connected.length === 1, roundCounted: false, decided: false, plugin };
+    room.match = { matchId: match.id, roundIndex: 0, state: null, totals, names, practice: connected.length === 1, roundCounted: false, decided: false, kicked: new Set(), plugin };
     room.phase = "PLAYING";
     room.version = 0;
     const seats = Array.from(room.seats.values());

@@ -109,6 +109,7 @@ export function registerLobbyHandlers(io: Server, socket: Socket): void {
       }
     }
     room.removeParticipant(targetId);
+    room.match?.kicked.add(targetId);
     io.to(room.ioRoom).emit(S2C.PRESENCE_UPDATED, {
       userId: targetId,
       connected: false,
@@ -132,6 +133,7 @@ export function registerLobbyHandlers(io: Server, socket: Socket): void {
 
     const seat = room.sit(targetId);
     if (!seat) return ack?.(fail("ROOM_FULL"));
+    room.match?.kicked.delete(targetId);
 
     io.to(room.ioRoom).emit(S2C.PRESENCE_UPDATED, {
       userId: targetId,

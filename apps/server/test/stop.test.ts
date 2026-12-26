@@ -209,6 +209,17 @@ test("a revisão acaba quando todos dão Pronto, e contestar desfaz os Pronto", 
   assert.deepEqual(view(state, "a").breakdown, { a: {}, b: { Nome: 10 }, c: { Nome: 10 } });
 });
 
+test("quem cai logo antes do STOP também tem o prazo para voltar e contestar", () => {
+  const state = newRound(["a", "b"]);
+  stop.onPresence!(state, [seat("a"), seat("b", false)], T0);
+  act(state, "a", { type: "submitAnswers", answers: { Nome: "Ana", Cidade: "Belo Horizonte" }, lock: true });
+  stop.onTimer!(state, "round", T0 + 4000);
+  assert.equal(state.phase, "REVIEW");
+  assert.equal(timers.get("away"), AWAY_MS - 4000);
+  assert.equal(act(state, "a", { type: "reviewDone" }, T0 + 4000).roundOver, undefined);
+  assert.equal(stop.onTimer!(state, "away", T0 + AWAY_MS).roundOver, true);
+});
+
 test("todos entregaram: considera só quem ficou na mesa", () => {
   const state = newRound(["a", "b", "c"]);
   act(state, "a", { type: "submitAnswers", answers: {}, lock: true });

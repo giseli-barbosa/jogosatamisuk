@@ -219,6 +219,9 @@ class StopPlugin implements GamePlugin<StopState> {
       this.ctx.clearTimer("round");
       this.ctx.clearTimer("idle");
       this.ctx.setTimer(state.reviewSeconds * 1000, "review");
+      // Quem caiu pouco antes do STOP ainda está no prazo de voltar.
+      const wait = Math.max(0, ...state.voters.filter((id) => !state.online.includes(id)).map((id) => (state.awayUntil[id] ?? 0) - now));
+      if (wait > 0) this.ctx.setTimer(wait, "away");
     }
   }
 
@@ -380,12 +383,10 @@ class StopPlugin implements GamePlugin<StopState> {
     }
     // Quem está fora desde antes da rodada não segura os outros.
     state.seated = seats.map((seat) => seat.userId).filter((id) => state.players.includes(id));
-    if (state.phase === "REVIEW") {
-      // Recarregar a página não pode custar a chance de contestar.
-      const dropped = state.voters.filter((id) => wasOnline.includes(id) && !state.online.includes(id));
-      for (const id of dropped) state.awayUntil[id] = now + AWAY_MS;
-      if (dropped.length > 0) this.ctx?.setTimer(AWAY_MS, "away");
-    }
+    // Recarregar a página não pode custar a chance de contestar.
+    const dropped = state.seated.filter((id) => wasOnline.includes(id) && !state.online.includes(id));
+    for (const id of dropped) state.awayUntil[id] = now + AWAY_MS;
+    if (state.phase === "REVIEW" && dropped.length > 0) this.ctx?.setTimer(AWAY_MS, "away");
     return this.advance(state, now);
   }
 

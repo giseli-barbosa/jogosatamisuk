@@ -35,6 +35,8 @@ export interface MatchRuntime {
   roundCounted: boolean;
   /** A última rodada já foi contada: encerrar agora não anula o resultado. */
   decided: boolean;
+  /** Quem o anfitrião tirou nesta partida: só volta à mesa se ele chamar, ou na próxima. */
+  kicked: Set<string>;
   /** Encerramento em andamento, para a partida não terminar duas vezes. */
   closing?: Promise<void>;
   plugin?: unknown;

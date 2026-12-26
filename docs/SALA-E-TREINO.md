@@ -70,7 +70,8 @@ não permite espectadores, a pessoa vai direto para a mesa.
 - **O lugar de quem cai** fica guardado por 30 segundos (`SEAT_TTL_SECONDS`). Depois disso, enquanto a partida
   durar, quem já jogava pode voltar ao lugar, se houver vaga. A partida só é interrompida quando não resta
   nenhum lugar ocupado.
-- **Cair na revisão do Stop**: os outros esperam até 10 segundos, para recarregar a página não custar a chance de contestar.
+- **Quem é expulso** no meio da partida pode voltar assistindo, mas só senta de novo se o anfitrião o puser à mesa, ou na próxima partida.
+- **Cair na revisão do Stop, ou logo antes dela**: os outros esperam até 10 segundos, para recarregar a página não custar a chance de contestar.
 - **Encerrar ou sair na tela do último resultado** não anula a partida, que já estava decidida.
 - **Quem senta no meio** joga por último naquela volta.
 - **Quem sai** mantém nome e pontos no resultado, e os pares já virados. As cartas não ficam abertas para o próximo.

@@ -33,6 +33,7 @@ function releaseOldTab(io: Server, room: Room, previous: string | null, socket: 
 function canTakeSeat(room: Room, userId: string): boolean {
   if (room.seats.size >= room.seatsMax) return false;
   if (room.phase === "LOBBY" || !room.match) return true;
+  if (room.match.kicked.has(userId)) return false;
   // Quem já jogava volta ao lugar. No treino, quem foi convidado não pode ficar do lado de fora.
   return Object.hasOwn(room.match.totals, userId) || (room.match.practice && !room.allowSpectators);
 }
@@ -152,6 +153,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
     if (!room.isSpectator(user.id)) return ack?.(fail("NOT_SEATED"));
     if (room.seats.size >= room.seatsMax) return ack?.(fail("ROOM_FULL"));
 
+    if (room.match?.kicked.has(user.id)) return ack?.(fail("OUT_OF_MATCH"));
     const seat = room.sit(user.id);
     if (!seat) return ack?.(fail("ROOM_FULL"));
 
