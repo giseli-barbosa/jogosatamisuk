@@ -253,3 +253,13 @@ test("a letra não se repete na sala até todas saírem", () => {
   assert.equal(new Set(first).size, 19);
   assert.equal(draw(), first[0]);
 });
+
+test("se as letras acabam no meio da partida, as que já saíram nela não voltam", () => {
+  // As 19 primeiras saem na ordem; depois, o sorteio cai na última disponível, que acabou de sair.
+  let draws = 0;
+  const room = { ...ctx, rng: { int: (max: number) => (draws++ < 19 ? 0 : max - 1) }, used: new Set<string>() };
+  const draw = (round: number) => stop.init(room, [seat("a")], {}, round, T0).letter;
+  for (let round = 1; round <= 14; round += 1) draw(round);
+  const match = Array.from({ length: 10 }, (_letter, index) => draw(index + 1));
+  assert.equal(new Set(match).size, 10);
+});
