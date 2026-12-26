@@ -86,6 +86,7 @@ export interface RankingRow {
   matches: number;
   wins: number;
   points: number;
+  position: number;
 }
 
 export interface HistoryRow {
@@ -93,6 +94,8 @@ export interface HistoryRow {
   finalScore: number;
   placement: number;
   isWinner: boolean;
+  /** Quantos venceram a partida: 0 é sem vencedor, mais de 1 é empate. */
+  winners: number;
   match: { gameSlug: GameSlug; endedAt: string | null; roundsTotal: number };
 }
 
@@ -213,8 +216,8 @@ export function updateCredentials(input: {
   return apiPost("me/credentials", input);
 }
 
-export async function getMyRanking(): Promise<(RankingRow & { position: number; total: number }) | null> {
-  return (await apiGet<{ mine: (RankingRow & { position: number; total: number }) | null }>("me/ranking")).mine;
+export async function getMyRanking(): Promise<(RankingRow & { total: number }) | null> {
+  return (await apiGet<{ mine: (RankingRow & { total: number }) | null }>("me/ranking")).mine;
 }
 
 export function redeemInvite(input: {

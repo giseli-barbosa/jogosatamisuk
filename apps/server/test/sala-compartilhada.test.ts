@@ -362,3 +362,87 @@ test("abrir a sala em outra aba avisa a aba antiga, e fechá-la não derruba o j
   await wait(150);
   assert.equal(other.seen.lobby.players[0].connected, true);
 });
+
+/** Encerra a partida como se a última rodada tivesse acabado com estes pontos. */
+async function finishWith(people: Awaited<ReturnType<typeof person>>[], scores: number[]) {
+  const [host] = people;
+  const matchId = await start(people);
+  const { rooms } = await import("../src/realtime/rooms/RoomManager");
+  const match = rooms.roomOf(host.id)!.match!;
+  people.forEach(({ id }, index) => { match.totals[id] = scores[index]; });
+  match.decided = true;
+  const count = host.seen.ended.length;
+  assert.equal((await emit(host.socket, "match:end")).ok, true);
+  await until(() => host.seen.ended.length > count, "acabou");
+  await wait(1500); // O limite de pedidos por conexão vale também para o teste.
+  return { matchId, end: host.seen.ended[count] };
+}
+
+test("empate na maior pontuação: vitória, colocação e medalhas são de todos os que empataram", async () => {
+  const { people } = await table("forca", 2);
+  const [a, b, c] = people;
+  for (let i = 0; i < 2; i += 1) await finishWith(people, [20, 20, 10]);
+  const { end } = await finishWith(people, [20, 20, 10]);
+  const rows = Object.fromEntries(end.standings.map((row: any) => [row.userId, [row.placement, row.isWinner]]));
+  assert.deepEqual(rows, { [a.id]: [1, true], [b.id]: [1, true], [c.id]: [3, false] });
+  assert.ok([a.id, b.id].includes(end.mvpUserId));
+  const medals = end.achievements.map((entry: any) => [entry.userId, entry.name]);
+  assert.deepEqual(medals.sort(), [[a.id, "Tricampeão"], [b.id, "Tricampeão"]].sort());
+  for (const { cookie } of [a, b]) {
+    const { achievements } = (await app.get("/me/achievements", cookie)).body.data;
+    assert.deepEqual(achievements.map((row: any) => row.achievement.slug).sort(), ["primeira-vitoria", "tricampeao"]);
+    const { history } = (await app.get("/me/history", cookie)).body.data;
+    assert.deepEqual([history[0].placement, history[0].isWinner, history[0].winners], [1, true, 2]);
+  }
+  // Mesmas vitórias e mesmos pontos: a posição no ranking também é a mesma.
+  const mine = (await Promise.all([a, b, c].map(({ cookie }) => app.get("/me/ranking", cookie)))).map((reply) => reply.body.data.mine);
+  assert.deepEqual(mine.map((row) => row.wins), [3, 3, 0]);
+  assert.equal(mine[0].position, mine[1].position);
+  assert.ok(mine[2].position >= mine[0].position + 2);
+});
+
+test("todos com zero ponto: ninguém vence nem ganha medalha de vitória", async () => {
+  const { people } = await table("forca", 1);
+  const { matchId, end } = await finishWith(people, [0, 0]);
+  assert.deepEqual(end.standings.map((row: any) => [row.placement, row.isWinner]), [[1, false], [1, false]]);
+  assert.deepEqual([end.mvpUserId, end.achievements], [null, []]);
+  assert.equal(await app.prisma.matchPlayer.count({ where: { matchId, isWinner: true } }), 0);
+  const { history } = (await app.get("/me/history", people[0].cookie)).body.data;
+  assert.equal(history[0].winners, 0);
+});
+
+test("só o anfitrião encerra a rodada, e o pedido é recusado quando ela já foi contada", async () => {
+  const { host, people } = await table("forca", 1, { rounds: 2 });
+  await start(people);
+  assert.equal((await emit(people[1].socket, "round:forceEnd")).error.code, "HOST_ONLY");
+  assert.equal((await emit(host.socket, "round:forceEnd")).ok, true);
+  await until(() => host.seen.rounds.length === 1, "rodada encerrada");
+  const { version, totals } = host.seen.game;
+  await wait(600);
+  assert.equal((await emit(host.socket, "round:forceEnd")).error?.code, "ROUND_OVER");
+  await wait(100);
+  assert.equal(host.seen.rounds.length, 1);
+  assert.deepEqual([host.seen.game.version, host.seen.game.totals], [version, totals]);
+});
+
+test("no Stop, encerrar a rodada abre a revisão; encerrar de novo conta os pontos", async () => {
+  const { host, people } = await table("stop", 1);
+  await start(people);
+  assert.equal((await emit(host.socket, "round:forceEnd")).ok, true);
+  await until(() => host.seen.game.state.phase === "REVIEW", "revisão");
+  assert.equal(host.seen.rounds.length, 0);
+  await wait(600);
+  assert.equal((await emit(host.socket, "round:forceEnd")).ok, true);
+  await until(() => host.seen.rounds.length === 1, "rodada contada");
+});
+
+test("a mesa da Memória nunca passa de 6 lugares", async () => {
+  const { code, host } = await table("memoria", 5, { seatsMax: 8 });
+  await emit(host.socket, "lobby:settings", { settings: { seatsMax: 8 } });
+  const seventh = await person();
+  assert.equal((await emit(seventh.socket, "room:join", { roomCode: code })).data.role, "spectator");
+  assert.equal((await emit(seventh.socket, "room:sit")).error.code, "ROOM_FULL");
+  assert.equal((await emit(host.socket, "lobby:promote", { userId: seventh.id })).ok, false);
+  await until(() => host.seen.lobby.spectators.length === 1, "assistindo");
+  assert.deepEqual([host.seen.lobby.players.length, host.seen.lobby.settings.seatsMax], [6, 6]);
+});

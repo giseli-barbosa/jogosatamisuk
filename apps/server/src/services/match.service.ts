@@ -6,7 +6,7 @@ import { registry } from "../engine/PluginRegistry";
 import { makeContext } from "../engine/GameContext";
 import type { GameContext, GamePlugin, RoundResult } from "../engine/GamePlugin";
 import type { MatchRuntime, Room } from "../realtime/rooms/Room";
-import { evaluateAchievements } from "./achievement.service";
+import { evaluateAchievements, type UnlockedAchievement } from "./achievement.service";
 
 type BoundPlugin = GamePlugin & { ctx?: GameContext };
 
@@ -275,7 +275,7 @@ class MatchService {
   forceEndRound(io: Server, room: Room): boolean {
     const match = room.match;
     const plugin = this.pluginOf(room);
-    if (!match || match.closing || room.phase !== "PLAYING") return;
+    if (!match || match.closing || match.roundCounted || room.phase !== "PLAYING") return false;
     if (!plugin || !plugin.onTimer) {
       void this.endRound(io, room);
       return true;
@@ -386,6 +386,7 @@ class MatchService {
   ): Promise<void> {
     room.clearTimers();
 
+    // Mesma pontuação, mesma colocação (1, 1, 3). Quem empata em primeiro vence junto; com todos em zero, ninguém vence.
     const standings: StandingRow[] = Object.keys(match.totals)
       .map((userId) => ({
         userId,
@@ -393,13 +394,10 @@ class MatchService {
         score: match.totals[userId],
       }))
       .sort((a, b) => b.score - a.score)
-      .map((row, index) => ({
-        userId: row.userId,
-        name: row.name,
-        score: row.score,
-        placement: index + 1,
-        isWinner: index === 0 && status === "FINISHED",
-      }));
+      .map((row, _index, rows) => {
+        const placement = rows.findIndex((other) => other.score === row.score) + 1;
+        return { ...row, placement, isWinner: placement === 1 && row.score > 0 && status === "FINISHED" };
+      });
 
     const matchId = match.matchId;
     const roundIndex = match.roundIndex;
@@ -427,7 +425,7 @@ class MatchService {
       console.error("[jogos] falha ao persistir partida:", error);
     }
 
-    let achievements: { userId: string; slug: string }[] = [];
+    let achievements: UnlockedAchievement[] = [];
     if (status === "FINISHED") {
       try {
         achievements = await evaluateAchievements(matchId, room, standings);
@@ -439,7 +437,7 @@ class MatchService {
     io.to(room.ioRoom).emit(S2C.MATCH_ENDED, {
       matchId,
       standings,
-      mvpUserId: standings.length > 0 ? standings[0].userId : null,
+      mvpUserId: standings.find((row) => row.isWinner)?.userId ?? null,
       achievements,
       practice: match.practice,
       aborted: status === "ABORTED",

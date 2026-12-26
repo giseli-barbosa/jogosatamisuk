@@ -159,7 +159,9 @@ export default function PerfilPage() {
                     </div>
                     <div className="text-right">
                       <p className={"text-sm font-bold " + (entry.isWinner ? "text-brass-500" : "text-felt-700")}>
-                        {entry.placement}. lugar
+                        {entry.winners === 0
+                          ? "Sem vencedor"
+                          : entry.placement + ". lugar" + (entry.isWinner && entry.winners > 1 ? " (empate)" : "")}
                       </p>
                       <p className="text-xs text-felt-500">{entry.finalScore} pts</p>
                     </div>
