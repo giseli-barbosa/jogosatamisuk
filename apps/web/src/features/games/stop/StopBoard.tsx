@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { STOP_IDLE_SECONDS } from "@jogos/shared";
 import { CountdownRing } from "@/components/ui/CountdownRing";
+import { serverNow } from "@/lib/clock";
 import { StopReview } from "./StopReview";
 
 export interface StopBoardProps {
@@ -46,7 +47,7 @@ export function StopBoard({ state, me, send, players }: StopBoardProps) {
 
   useEffect(() => {
     const tick = () => {
-      setRemaining(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+      setRemaining(Math.max(0, Math.ceil((deadline - serverNow()) / 1000)));
     };
     tick();
     const id = window.setInterval(tick, 250);

@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSocket } from "@/lib/socket";
+import { syncClock } from "@/lib/clock";
 import {
   C2S,
   S2C,
@@ -125,6 +126,7 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
 
     const onConnect = () => {
       setConnected(true);
+      void syncClock(socket);
       join();
     };
     const onDisconnect = (reason: string) => {
@@ -225,7 +227,10 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
     socket.on(S2C.REACTION_NEW, onReaction);
 
     // Sem conexão ainda, quem entra na sala é o onConnect.
-    if (socket.connected) join();
+    if (socket.connected) {
+      void syncClock(socket);
+      join();
+    }
 
     return () => {
       socket.off("connect", onConnect);

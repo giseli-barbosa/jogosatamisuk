@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { CountdownRing } from "@/components/ui/CountdownRing";
+import { serverNow } from "@/lib/clock";
 
 export interface TurnBannerProps {
   /** Nome de quem joga agora. */
@@ -20,7 +21,7 @@ export function TurnBanner({ name, mine, finished, finishedLabel, deadlineAt, tu
 
   useEffect(() => {
     if (finished) return;
-    const tick = () => setSecs(Math.max(0, Math.ceil((deadlineAt - Date.now()) / 1000)));
+    const tick = () => setSecs(Math.max(0, Math.ceil((deadlineAt - serverNow()) / 1000)));
     tick();
     const id = window.setInterval(tick, 250);
     return () => window.clearInterval(id);

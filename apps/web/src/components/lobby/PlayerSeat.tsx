@@ -3,12 +3,14 @@
 
 import { useEffect, useState } from "react";
 import type { PlayerSeat as Seat } from "@jogos/shared";
+import { serverNow } from "@/lib/clock";
 
 export interface PlayerSeatCardProps {
   seat: Seat;
   isHost: boolean;
   isMe: boolean;
   isTurn?: boolean;
+  playing?: boolean;
   deadlineAt?: number;
   turnSeconds?: number;
   liveScore?: number;
@@ -24,6 +26,7 @@ export function PlayerSeatCard({
   isHost,
   isMe,
   isTurn = false,
+  playing = false,
   deadlineAt,
   turnSeconds,
   liveScore,
@@ -38,7 +41,7 @@ export function PlayerSeatCard({
       return;
     }
     const tick = () => {
-      setRemaining(Math.max(0, Math.ceil((deadlineAt - Date.now()) / 1000)));
+      setRemaining(Math.max(0, Math.ceil((deadlineAt - serverNow()) / 1000)));
     };
     tick();
     const id = window.setInterval(tick, 250);
@@ -49,7 +52,7 @@ export function PlayerSeatCard({
   const fraction = remaining === null ? 0 : Math.max(0, Math.min(1, remaining / total));
   const initial = seat.displayName.trim().charAt(0).toUpperCase() || "?";
   const score = typeof liveScore === "number" ? liveScore : seat.score;
-  const status = isHost ? "Anfitrião" : seat.connected ? "Online" : "Reconectando";
+  const status = !seat.connected ? "Reconectando" : isHost ? "Anfitrião" : "Online";
   const urgent = remaining !== null && remaining <= 5;
 
   return (
@@ -108,16 +111,18 @@ export function PlayerSeatCard({
         </p>
         <p className="text-[11px] opacity-70">{status}</p>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <span
-            className={
-              "rounded-full px-2 py-0.5 text-[10px] font-bold " +
-              (seat.ready
-                ? "bg-[color:var(--color-felt-500)] text-[color:var(--color-paper)]"
-                : "bg-[color:var(--color-ivory-100)]")
-            }
-          >
-            {seat.ready ? "Pronto" : "Aguardando"}
-          </span>
+          {!playing && (
+            <span
+              className={
+                "rounded-full px-2 py-0.5 text-[10px] font-bold " +
+                (seat.ready
+                  ? "bg-[color:var(--color-felt-500)] text-[color:var(--color-paper)]"
+                  : "bg-[color:var(--color-ivory-100)]")
+              }
+            >
+              {seat.ready ? "Pronto" : "Aguardando"}
+            </span>
+          )}
           {isTurn && (
             <span className="rounded-full bg-[color:var(--color-brass-500)]/25 px-2 py-0.5 text-[10px] font-bold">
               {remaining === null ? "Jogando" : "Jogando · " + remaining + "s"}
