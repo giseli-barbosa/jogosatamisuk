@@ -244,3 +244,12 @@ test("durante o preenchimento ninguém recebe as respostas dos outros", () => {
   act(state, "a", { type: "submitAnswers", answers: { Nome: "Ana" } });
   assert.equal(JSON.stringify(view(state, "b")).includes("Ana"), false);
 });
+
+test("a letra não se repete na sala até todas saírem", () => {
+  // `ctx` sorteia sempre a primeira letra disponível.
+  const room = { ...ctx, used: new Set<string>() };
+  const draw = () => stop.init(room, [seat("a")], {}, 1, T0).letter;
+  const first = Array.from({ length: 19 }, draw);
+  assert.equal(new Set(first).size, 19);
+  assert.equal(draw(), first[0]);
+});

@@ -81,7 +81,7 @@ export class Room {
   starting = false;
   closed = false;
   timers = new Map<string, NodeJS.Timeout>();
-  /** Palavras que já saíram na sala. Vive na memória, como a própria sala. */
+  /** Palavras da Forca ou letras do Stop que já saíram na sala. Vive na memória, como a própria sala. */
   readonly used = new Set<string>();
 
   constructor(
