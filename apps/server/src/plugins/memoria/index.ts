@@ -1,5 +1,5 @@
 // apps/server/src/plugins/memoria/index.ts
-import { GAME_META, normalizeDifficulty, type Difficulty, type PlayerSeat } from "@jogos/shared";
+import { GAME_META, normalizeSettings, type Difficulty, type PlayerSeat } from "@jogos/shared";
 import type {
   ActionResult,
   GameAction,
@@ -7,24 +7,21 @@ import type {
   GamePlugin,
   RoundResult,
 } from "../../engine/GamePlugin";
+import { armTurn, currentPlayer, nextTurn, startTurns, syncTurns, type TurnState } from "../../engine/turns";
 import { pickFaces, shuffle } from "./faces";
 
-export interface MemoriaState {
+export interface MemoriaState extends TurnState {
   game: "memoria";
   faces: string[];
   difficulty: Difficulty;
   found: boolean[];
   flipped: number[];
-  turnOrder: string[];
-  turnIdx: number;
   pairsTotal: number;
   pairsFound: number;
   pairsBy: Record<string, number>;
   bonusBy: Record<string, number>;
   streakBy: Record<string, number>;
   bestStreak: Record<string, number>;
-  turnSeconds: number;
-  deadlineAt: number;
   roundIndex: number;
   finished: boolean;
 }
@@ -32,15 +29,6 @@ export interface MemoriaState {
 /** Tempo com as duas cartas viradas. Os desenhos parecidos pedem mais tempo para comparar. */
 function resolveMs(difficulty: Difficulty): number {
   return difficulty === "MUITO_FACIL" || difficulty === "FACIL" ? 900 : 1800;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function toNumber(value: unknown, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
 }
 
 function zeros(ids: string[]): Record<string, number> {
@@ -51,7 +39,6 @@ function zeros(ids: string[]): Record<string, number> {
 
 class MemoriaPlugin implements GamePlugin<MemoriaState> {
   slug = "memoria";
-  minPlayers = 1;
   maxPlayers = 6;
   defaultSettings: Record<string, unknown> = Object.assign({}, GAME_META.memoria.defaults);
   ctx?: GameContext;
@@ -64,38 +51,28 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
     now: number
   ): MemoriaState {
     this.ctx = ctx;
-    const pairs = clamp(Math.floor(toNumber(settings.pairs, 12)), 6, 24);
-    const difficulty = normalizeDifficulty(settings.difficulty, "FACIL");
+    const rules = normalizeSettings("memoria", settings);
+    const pairs = Number(rules.pairs);
+    const difficulty = rules.difficulty as Difficulty;
     const faces = pickFaces(difficulty, pairs, ctx.rng.int);
     const deck = shuffle(faces.concat(faces), ctx.rng.int);
-    const turnOrder = seats.map((seat) => seat.userId);
-    const turnSeconds = clamp(Math.floor(toNumber(settings.turnSeconds, 30)), 10, 60);
-    const state: MemoriaState = {
+    const ids = seats.map((seat) => seat.userId);
+    return {
+      ...startTurns(ctx, seats, Number(rules.turnSeconds), now),
       game: "memoria",
       faces: deck,
       difficulty,
       found: deck.map(() => false),
       flipped: [],
-      turnOrder,
-      turnIdx: 0,
       pairsTotal: pairs,
       pairsFound: 0,
-      pairsBy: zeros(turnOrder),
-      bonusBy: zeros(turnOrder),
-      streakBy: zeros(turnOrder),
-      bestStreak: zeros(turnOrder),
-      turnSeconds,
-      deadlineAt: now + turnSeconds * 1000,
+      pairsBy: zeros(ids),
+      bonusBy: zeros(ids),
+      streakBy: zeros(ids),
+      bestStreak: zeros(ids),
       roundIndex,
       finished: false,
     };
-    ctx.setTimer(turnSeconds * 1000, "turn");
-    return state;
-  }
-
-  private armTurn(state: MemoriaState, now: number): void {
-    state.deadlineAt = now + state.turnSeconds * 1000;
-    if (this.ctx) this.ctx.setTimer(state.turnSeconds * 1000, "turn");
   }
 
   private finish(state: MemoriaState): void {
@@ -116,7 +93,7 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
     if (state.finished) return { state, error: "ROUND_EXPIRED" };
     if (action.type !== "flipCard") return { state, error: "INVALID_ACTION" };
     if (state.turnOrder.length === 0) return { state, error: "INVALID_ACTION" };
-    if (state.turnOrder[state.turnIdx] !== byUserId) return { state, error: "NOT_YOUR_TURN" };
+    if (currentPlayer(state) !== byUserId) return { state, error: "NOT_YOUR_TURN" };
     if (now > state.deadlineAt) return { state, error: "ROUND_EXPIRED" };
 
     const cardId = Number(action.cardId);
@@ -135,6 +112,46 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
     return { state };
   }
 
+  /** Confere as duas cartas viradas e as desvira. Devolve se eram um par. */
+  private settle(state: MemoriaState, userId: string): boolean {
+    const [first, second] = state.flipped;
+    state.flipped = [];
+    if (second === undefined || state.faces[first] !== state.faces[second]) {
+      state.streakBy[userId] = 0;
+      return false;
+    }
+    state.found[first] = true;
+    state.found[second] = true;
+    state.pairsFound += 1;
+    state.pairsBy[userId] = (state.pairsBy[userId] ?? 0) + 1;
+    state.streakBy[userId] = (state.streakBy[userId] ?? 0) + 1;
+    if (state.streakBy[userId] >= 2) state.bonusBy[userId] = (state.bonusBy[userId] ?? 0) + 1;
+    state.bestStreak[userId] = Math.max(state.bestStreak[userId] ?? 0, state.streakBy[userId]);
+    return true;
+  }
+
+  onPresence(state: MemoriaState, seats: PlayerSeat[], now: number): ActionResult<MemoriaState> {
+    if (state.finished) return { state };
+    for (const { userId } of seats) {
+      for (const counter of [state.pairsBy, state.bonusBy, state.streakBy, state.bestStreak]) counter[userId] ??= 0;
+    }
+    const current = currentPlayer(state);
+    if (current && !seats.some((seat) => seat.userId === current)) {
+      // Quem saiu leva o par que já tinha virado; as cartas não ficam abertas para o próximo.
+      this.ctx?.clearTimer("resolve");
+      this.settle(state, current);
+      state.streakBy[current] = 0;
+      if (state.pairsFound >= state.pairsTotal) {
+        this.finish(state);
+        return { state, roundOver: true };
+      }
+    }
+    // Com duas cartas viradas, o prazo só volta a contar depois da conferência.
+    const checking = state.flipped.length === 2;
+    syncTurns(checking ? undefined : this.ctx, state, seats, now);
+    return { state };
+  }
+
   onTimer(state: MemoriaState, timerId: string, now: number): ActionResult<MemoriaState> {
     if (state.finished) return { state };
 
@@ -148,45 +165,26 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
       return { state, roundOver: true };
     }
 
-    const userId = state.turnOrder[state.turnIdx];
+    const userId = currentPlayer(state);
 
     if (timerId === "resolve") {
       if (state.flipped.length !== 2) return { state };
-      const first = state.flipped[0];
-      const second = state.flipped[1];
-      if (state.faces[first] === state.faces[second]) {
-        state.found[first] = true;
-        state.found[second] = true;
-        state.pairsFound += 1;
-        state.pairsBy[userId] = (state.pairsBy[userId] ?? 0) + 1;
-        state.streakBy[userId] = (state.streakBy[userId] ?? 0) + 1;
-        if (state.streakBy[userId] >= 2) {
-          state.bonusBy[userId] = (state.bonusBy[userId] ?? 0) + 1;
-        }
-        state.bestStreak[userId] = Math.max(
-          state.bestStreak[userId] ?? 0,
-          state.streakBy[userId]
-        );
-        state.flipped = [];
-        if (state.pairsFound >= state.pairsTotal) {
-          this.finish(state);
-          return { state, roundOver: true };
-        }
-        this.armTurn(state, now);
+      if (!this.settle(state, userId)) {
+        nextTurn(this.ctx, state, now);
         return { state };
       }
-      state.streakBy[userId] = 0;
-      state.flipped = [];
-      state.turnIdx = (state.turnIdx + 1) % state.turnOrder.length;
-      this.armTurn(state, now);
+      if (state.pairsFound >= state.pairsTotal) {
+        this.finish(state);
+        return { state, roundOver: true };
+      }
+      armTurn(this.ctx, state, now);
       return { state };
     }
 
     if (timerId === "turn") {
       state.flipped = [];
       state.streakBy[userId] = 0;
-      state.turnIdx = (state.turnIdx + 1) % state.turnOrder.length;
-      this.armTurn(state, now);
+      nextTurn(this.ctx, state, now);
       return { state };
     }
 
@@ -204,7 +202,7 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
       cards,
       difficulty: state.difficulty,
       flipped: state.flipped.slice(),
-      turnUserId: state.turnOrder[state.turnIdx] ?? "",
+      turnUserId: currentPlayer(state),
       deadlineAt: state.deadlineAt,
       turnSeconds: state.turnSeconds,
       pairsFound: state.pairsFound,
@@ -219,9 +217,9 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
   roundResult(state: MemoriaState): RoundResult | null {
     if (!state.finished) return null;
     const points: Record<string, number> = {};
-    for (let i = 0; i < state.turnOrder.length; i += 1) {
-      const userId = state.turnOrder[i];
-      points[userId] = (state.pairsBy[userId] ?? 0) * 10 + (state.bonusBy[userId] ?? 0) * 5;
+    // Quem saiu no meio mantém os pares que já tinha feito.
+    for (const [userId, pairs] of Object.entries(state.pairsBy)) {
+      points[userId] = pairs * 10 + (state.bonusBy[userId] ?? 0) * 5;
     }
     return {
       points,

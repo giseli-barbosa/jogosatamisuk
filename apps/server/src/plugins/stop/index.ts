@@ -2,7 +2,7 @@
 import {
   GAME_META,
   normalizeAnswer,
-  STOP_DEFAULT_CATEGORIES,
+  normalizeSettings,
   STOP_IDLE_SECONDS,
   type PlayerSeat,
 } from "@jogos/shared";
@@ -62,38 +62,11 @@ export const STOP_REVIEW_EXTRA_MS = 60_000;
 
 const LETTERS = "ABCDEFGHILMNOPRSTUV";
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function toNumber(value: unknown, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
 function cleanAnswer(value: unknown): string {
   return String(value ?? "")
     .replace(/[\u0000-\u001f]/g, "")
     .trim()
     .slice(0, 40);
-}
-
-function readCategories(value: unknown): string[] {
-  if (!Array.isArray(value)) return STOP_DEFAULT_CATEGORIES.slice();
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (let i = 0; i < value.length; i += 1) {
-    const item = value[i];
-    if (typeof item !== "string") continue;
-    const trimmed = item.trim().slice(0, 24);
-    if (trimmed.length === 0) continue;
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(trimmed);
-  }
-  if (out.length < 2) return STOP_DEFAULT_CATEGORIES.slice();
-  return out.slice(0, 12);
 }
 
 function emptyAnswers(players: string[]): Record<string, Record<string, string>> {
@@ -183,7 +156,6 @@ function scoreRound(state: StopState): {
 
 class StopPlugin implements GamePlugin<StopState> {
   slug = "stop";
-  minPlayers = 2;
   maxPlayers = 8;
   defaultSettings: Record<string, unknown> = Object.assign({}, GAME_META.stop.defaults);
   ctx?: GameContext;
@@ -197,14 +169,11 @@ class StopPlugin implements GamePlugin<StopState> {
   ): StopState {
     this.ctx = ctx;
     const players = seats.map((seat) => seat.userId);
-    const roundSeconds = clamp(Math.floor(toNumber(settings.roundSeconds, 90)), 30, 180);
-    const reviewSeconds = clamp(Math.floor(toNumber(settings.reviewSeconds, 30)), 10, 60);
-    const categories = readCategories(settings.categories);
-    const minAnswers = clamp(
-      Math.floor(toNumber(settings.minAnswers, Number(GAME_META.stop.defaults.minAnswers))),
-      0,
-      categories.length
-    );
+    const rules = normalizeSettings("stop", settings);
+    const roundSeconds = Number(rules.roundSeconds);
+    const reviewSeconds = Number(rules.reviewSeconds);
+    const minAnswers = Number(rules.minAnswers);
+    const categories = rules.categories as string[];
     const state: StopState = {
       game: "stop",
       letter: LETTERS[ctx.rng.int(LETTERS.length)],

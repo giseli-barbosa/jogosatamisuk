@@ -29,7 +29,6 @@ export interface RoundResult {
 
 export interface GamePlugin<S = unknown> {
   slug: string;
-  minPlayers: number;
   maxPlayers: number;
   defaultSettings: Record<string, unknown>;
   ctx?: GameContext;
