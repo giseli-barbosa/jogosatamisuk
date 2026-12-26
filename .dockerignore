@@ -1,0 +1,13 @@
+# Só o código entra na imagem: nada de segredos, bancos, backups ou builds locais.
+.git
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.log
+backup

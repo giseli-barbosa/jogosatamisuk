@@ -220,27 +220,6 @@ export function getRoomTheme(id: string | null | undefined): RoomTheme {
   return found ?? ROOM_THEMES[0];
 }
 
-export function applyRoomTheme(id: string | null | undefined, target?: HTMLElement | null): void {
-  if (typeof document === "undefined") return;
-  const element = target ?? document.documentElement;
-  const theme = getRoomTheme(id);
-  element.dataset.theme = theme.id;
-  const keys = Object.keys(theme.vars);
-  for (let i = 0; i < keys.length; i += 1) {
-    element.style.setProperty(keys[i], theme.vars[keys[i]]);
-  }
-}
-
-export function clearRoomTheme(target?: HTMLElement | null): void {
-  if (typeof document === "undefined") return;
-  const element = target ?? document.documentElement;
-  const keys = Object.keys(ROOM_THEMES[0].vars);
-  for (let i = 0; i < keys.length; i += 1) {
-    element.style.removeProperty(keys[i]);
-  }
-  delete element.dataset.theme;
-}
-
 export interface LobbySettingsProps {
   room: RoomSnapshot;
   me: string | null;

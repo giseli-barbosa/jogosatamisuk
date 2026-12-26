@@ -82,3 +82,15 @@ guardado no volume antigo, sem alteração.
 3. Suba: `docker compose up -d --no-build` (para voltar também o código, troque as imagens antes).
 4. Os próximos backups precisam do volume novo, inclusive o agendado:
    `VOLUME_NAME=jogos-atamis_jogos-db-restaurado sh scripts/backup-db.sh`.
+
+## Backup diário
+
+`sh scripts/backup-db.sh` guarda os últimos 14 dias em `backup/`. Para rodar todo dia às 4h, no servidor,
+`crontab -e` e acrescente, com o caminho real da pasta:
+
+```
+0 4 * * * cd /caminho/jogosatamisuk && /bin/sh scripts/backup-db.sh >> backup/backup.log 2>&1
+```
+
+O backup fica na mesma máquina do site. Copie a pasta `backup/` para outro lugar: se o disco falhar, os dois
+se perdem. Ela tem nomes, e-mails e hashes de senha, então não a deixe em pasta compartilhada.

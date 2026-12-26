@@ -24,7 +24,6 @@ export const C2S = {
 } as const;
 
 export const S2C = {
-  ROOM_SNAPSHOT: "room:snapshot",
   LOBBY_UPDATED: "lobby:updated",
   PRESENCE_UPDATED: "presence:updated",
   THEME_CHANGED: "theme:changed",
@@ -42,7 +41,7 @@ export const emptyPayloadSchema = z.object({});
 export const roomCreateSchema = z.object({
   gameSlug: z.enum(GAME_SLUGS),
   maxPlayers: z.number().int().min(1).max(8).optional(),
-  settings: z.record(z.unknown()).optional(),
+  settings: z.record(z.string(), z.unknown()).optional(),
   themeId: z.enum(ROOM_THEME_IDS).optional(),
 });
 
