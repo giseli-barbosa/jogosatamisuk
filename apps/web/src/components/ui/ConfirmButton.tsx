@@ -20,6 +20,9 @@ export default function ConfirmButton({ label, confirmLabel, onConfirm, disabled
     return () => window.clearTimeout(timer);
   }, [armed]);
 
+  // Se a pergunta muda entre os dois cliques, a confirmação recomeça.
+  useEffect(() => setArmed(false), [confirmLabel]);
+
   return (
     <button
       type="button"

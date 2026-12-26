@@ -8,6 +8,7 @@ export interface RankingRow {
   matches: number;
   wins: number;
   points: number;
+  position: number;
 }
 
 export async function computeRanking(game?: GameSlug): Promise<RankingRow[]> {
@@ -32,5 +33,10 @@ export async function computeRanking(game?: GameSlug): Promise<RankingRow[]> {
       wins: winMap.get(row.userId) ?? 0,
       points: row._sum.finalScore ?? 0,
     }))
-    .sort((a, b) => b.wins - a.wins || b.points - a.points);
+    .sort((a, b) => b.wins - a.wins || b.points - a.points)
+    // Mesmas vitórias e mesmos pontos: mesma posição.
+    .map((row, _index, rows) => ({
+      ...row,
+      position: rows.findIndex((other) => other.wins === row.wins && other.points === row.points) + 1,
+    }));
 }

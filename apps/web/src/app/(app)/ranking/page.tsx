@@ -92,10 +92,10 @@ export default function RankingPage() {
 
       {!loading && rows.length > 0 && (
         <ol className="mt-6 space-y-2" aria-label="Classificação">
-          {rows.map((row, index) => (
+          {rows.map((row) => (
             <li key={row.userId} className="card-wood flex items-center gap-3 p-3">
               <span className="w-9 text-center font-display text-xl font-bold text-brass-500" aria-hidden="true">
-                {medalFor(index + 1)}
+                {medalFor(row.position)}
               </span>
               <span
                 aria-hidden="true"

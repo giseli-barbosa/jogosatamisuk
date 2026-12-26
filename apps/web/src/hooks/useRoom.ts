@@ -108,6 +108,11 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
         setRole(data.role ?? null);
         setError(null);
         setLoading(false);
+      } else if (ack.error.code === "ROOM_NOT_FOUND" && joinedRef.current) {
+        // Voltou de uma queda e a sala em que estava sumiu. Não há como saber o motivo.
+        joinedRef.current = false;
+        closedRef.current = true;
+        setClosed("ROOM_GONE");
       } else if (ack.error.code !== "OFFLINE") {
         // Se a conexão caiu, o onConnect entra de novo: a mesa continua na tela.
         setError(ack.error.code);
@@ -134,6 +139,10 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
       setConnected(false);
       // O servidor só derruba o socket quando a sessão acaba (saída, conta desativada, senha trocada).
       if (reason === "io server disconnect") onClosed({ reason: "SESSION_ENDED" });
+    };
+    // Recusado por falta de sessão, o socket não tenta de novo: sem isto, a tela ficaria em "reconectando".
+    const onRefused = (refusal: Error) => {
+      if (refusal.message === "UNAUTHORIZED") onClosed({ reason: "SESSION_ENDED" });
     };
     const onLobby = (payload: LobbyUpdatedPayload) => {
       setCanStart(payload.canStart);
@@ -217,6 +226,7 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
 
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
+    socket.on("connect_error", onRefused);
     socket.on(S2C.LOBBY_UPDATED, onLobby);
     socket.on(S2C.PRESENCE_UPDATED, onPresence);
     socket.on(S2C.THEME_CHANGED, onTheme);
@@ -236,6 +246,7 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
     return () => {
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
+      socket.off("connect_error", onRefused);
       socket.off(S2C.LOBBY_UPDATED, onLobby);
       socket.off(S2C.PRESENCE_UPDATED, onPresence);
       socket.off(S2C.THEME_CHANGED, onTheme);

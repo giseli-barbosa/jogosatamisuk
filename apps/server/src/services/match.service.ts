@@ -1,12 +1,12 @@
 // apps/server/src/services/match.service.ts
 import type { Server, Socket } from "socket.io";
-import { S2C, type PlayerSeat } from "@jogos/shared";
+import { S2C, type PlayerSeat, type RoundForceEndPayload } from "@jogos/shared";
 import { prisma } from "../db/client";
 import { registry } from "../engine/PluginRegistry";
 import { makeContext } from "../engine/GameContext";
 import type { GameContext, GamePlugin, RoundResult } from "../engine/GamePlugin";
 import type { MatchRuntime, Room } from "../realtime/rooms/Room";
-import { evaluateAchievements } from "./achievement.service";
+import { evaluateAchievements, type UnlockedAchievement } from "./achievement.service";
 
 type BoundPlugin = GamePlugin & { ctx?: GameContext };
 
@@ -271,25 +271,29 @@ class MatchService {
     if (result.roundOver) void this.endRound(io, room);
   }
 
-  forceEndRound(io: Server, room: Room): void {
+  /** Devolve `false` se a rodada ou a fase que o anfitrião via já passou, ou se a partida está acabando. */
+  forceEndRound(io: Server, room: Room, seen: RoundForceEndPayload): boolean {
     const match = room.match;
     const plugin = this.pluginOf(room);
-    if (!match || match.closing || room.phase !== "PLAYING") return;
+    if (!match || match.closing || match.roundCounted || room.phase !== "PLAYING") return false;
+    // Só o Stop tem fases.
+    if (seen.roundIndex !== match.roundIndex || seen.phase !== (match.state as { phase?: string }).phase) return false;
     if (!plugin || !plugin.onTimer) {
       void this.endRound(io, room);
-      return;
+      return true;
     }
     let result;
     try {
       result = plugin.onTimer(match.state, "force", Date.now());
     } catch {
       void this.endRound(io, room);
-      return;
+      return true;
     }
     match.state = result.state;
     room.version += 1;
     this.emitState(io, room, S2C.GAME_STATE);
     if (result.roundOver) void this.endRound(io, room);
+    return true;
   }
 
   private async endRound(io: Server, room: Room): Promise<void> {
@@ -384,6 +388,7 @@ class MatchService {
   ): Promise<void> {
     room.clearTimers();
 
+    // Mesma pontuação, mesma colocação (1, 1, 3). Quem empata em primeiro vence junto; com todos em zero, ninguém vence.
     const standings: StandingRow[] = Object.keys(match.totals)
       .map((userId) => ({
         userId,
@@ -391,13 +396,10 @@ class MatchService {
         score: match.totals[userId],
       }))
       .sort((a, b) => b.score - a.score)
-      .map((row, index) => ({
-        userId: row.userId,
-        name: row.name,
-        score: row.score,
-        placement: index + 1,
-        isWinner: index === 0 && status === "FINISHED",
-      }));
+      .map((row, _index, rows) => {
+        const placement = rows.findIndex((other) => other.score === row.score) + 1;
+        return { ...row, placement, isWinner: placement === 1 && row.score > 0 && status === "FINISHED" };
+      });
 
     const matchId = match.matchId;
     const roundIndex = match.roundIndex;
@@ -425,7 +427,7 @@ class MatchService {
       console.error("[jogos] falha ao persistir partida:", error);
     }
 
-    let achievements: { userId: string; slug: string }[] = [];
+    let achievements: UnlockedAchievement[] = [];
     if (status === "FINISHED") {
       try {
         achievements = await evaluateAchievements(matchId, room, standings);
@@ -437,7 +439,7 @@ class MatchService {
     io.to(room.ioRoom).emit(S2C.MATCH_ENDED, {
       matchId,
       standings,
-      mvpUserId: standings.length > 0 ? standings[0].userId : null,
+      mvpUserId: standings.find((row) => row.isWinner)?.userId ?? null,
       achievements,
       practice: match.practice,
       aborted: status === "ABORTED",

@@ -376,8 +376,8 @@ api.get(
   "/me/ranking",
   wrap(async (req, res) => {
     const ranking = await computeRanking(gameFrom(req));
-    const index = ranking.findIndex((row) => row.userId === (req as AuthedRequest).user.id);
-    const mine = index < 0 ? null : { ...ranking[index], position: index + 1, total: ranking.length };
+    const row = ranking.find((entry) => entry.userId === (req as AuthedRequest).user.id);
+    const mine = row ? { ...row, total: ranking.length } : null;
     res.json({ ok: true, data: { mine } });
   })
 );
@@ -385,14 +385,18 @@ api.get(
 api.get(
   "/me/history",
   wrap(async (req, res) => {
-    const history = await prisma.matchPlayer.findMany({
+    const rows = await prisma.matchPlayer.findMany({
       where: { userId: (req as AuthedRequest).user.id, match: { status: "FINISHED" } },
       orderBy: { match: { endedAt: "desc" } },
       take: 20,
       include: {
-        match: { select: { gameSlug: true, endedAt: true, roundsTotal: true } },
+        match: {
+          select: { gameSlug: true, endedAt: true, roundsTotal: true, _count: { select: { players: { where: { isWinner: true } } } } },
+        },
       },
     });
+    // `winners`: 0 é partida sem vencedor; mais de 1 é empate.
+    const history = rows.map(({ match: { _count, ...match }, ...row }) => ({ ...row, match, winners: _count.players }));
     res.json({ ok: true, data: { history } });
   })
 );

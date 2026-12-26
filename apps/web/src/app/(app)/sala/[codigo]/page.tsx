@@ -43,7 +43,7 @@ interface RoundResultView {
 interface StandingsView {
   matchId: string;
   standings: { userId: string; score: number; placement: number; isWinner: boolean; name?: string }[];
-  achievements: { userId?: string; slug: string }[];
+  achievements: { userId: string; slug: string; name: string }[];
   mvpUserId: string | null;
   practice?: boolean;
   aborted?: boolean;
@@ -204,6 +204,8 @@ export default function SalaPage({ params, searchParams }: {
     if (newcomer) showToast(newcomer + " está à mesa: já dá para jogar junto.", false);
   }, [soloOver, newcomer, showToast]);
 
+  const winners = standings ? standings.standings.filter((entry) => entry.isWinner).length : 0;
+
   const theme = getRoomTheme(room ? room.themeId : "feltro");
   const themeStyle = useMemo(() => Object.assign({}, theme.vars) as unknown as CSSProperties, [theme]);
 
@@ -215,6 +217,14 @@ export default function SalaPage({ params, searchParams }: {
   const turnUserId = game && game.state && !game.state.finished ? String(game.state.turnUserId ?? "") : "";
   const deadlineAt = game && game.state ? Number(game.state.deadlineAt ?? 0) : 0;
   const turnSeconds = game && game.state ? Number(game.state.turnSeconds ?? 30) : 30;
+
+  const round = game
+    ? {
+        index: game.roundIndex,
+        phase: game.state?.phase,
+        over: game.roundCounted === true || game.state?.finished === true,
+      }
+    : null;
 
   const sendAction = useCallback(
     (action: Record<string, unknown>): Promise<Ack<unknown>> => emit("game:action", { action }),
@@ -487,6 +497,11 @@ export default function SalaPage({ params, searchParams }: {
                 <h2 className="font-display text-lg font-bold">
                   {standings.aborted ? "Partida encerrada antes do fim" : standings.practice ? "Resultado do treino" : "Resultado final"}
                 </h2>
+                {!standings.aborted && !standings.practice && winners !== 1 && (
+                  <p className="mt-1 text-sm">
+                    {winners === 0 ? "Ninguém pontuou: a partida ficou sem vencedor." : "Empate: " + winners + " pessoas dividem a vitória."}
+                  </p>
+                )}
                 <ol className="mt-2 space-y-1 text-sm">
                   {standings.standings.map((entry) => (
                     <li key={entry.userId} className="flex justify-between">
@@ -499,8 +514,14 @@ export default function SalaPage({ params, searchParams }: {
                   ))}
                 </ol>
                 {standings.achievements.length > 0 && (
-                  <p className="mt-2 text-xs font-semibold text-[color:var(--color-brass-500)]">
-                    Medalhas: {standings.achievements.map((entry) => entry.slug).join(", ")}
+                  <p className="mt-2 text-xs font-semibold">
+                    Medalhas:{" "}
+                    {standings.achievements
+                      .map((entry) => {
+                        const row = standings.standings.find((item) => item.userId === entry.userId);
+                        return entry.name + " (" + (row?.name ?? nameOf(entry.userId)) + ")";
+                      })
+                      .join(", ")}
                   </p>
                 )}
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -527,7 +548,7 @@ export default function SalaPage({ params, searchParams }: {
           </div>
 
           <aside className="min-w-0">
-            <LobbySettings room={room} me={me} rules={rules} unsaved={unsaved} onEmit={emit} onToast={showToast} />
+            <LobbySettings room={room} round={round} me={me} rules={rules} unsaved={unsaved} onEmit={emit} onToast={showToast} />
           </aside>
         </div>
       </div>

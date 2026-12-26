@@ -168,7 +168,7 @@ export function StopBoard({ state, me, send, players }: StopBoardProps) {
               disabled={!canStop}
               aria-describedby="stop-regra"
               onClick={() => act({ type: "callStop", answers: draft })}
-              className="rounded-xl bg-[color:var(--color-brass-500)] px-5 py-3 font-display text-xl font-black text-[color:var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-xl bg-[color:var(--color-brass-500)] px-5 py-3 font-display text-xl font-black text-[color:var(--color-on-brass,var(--color-ink))] disabled:cursor-not-allowed disabled:opacity-50"
             >
               STOP!
             </motion.button>

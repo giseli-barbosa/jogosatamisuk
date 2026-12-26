@@ -1,13 +1,14 @@
 "use client";
 
 import { GAME_META } from "@jogos/shared";
-import { listMatches } from "@/lib/api";
+import { listMatches, type AdminMatch } from "@/lib/api";
 import { errorClass, formatDateTime, mutedClass, tagClass, useLoad } from "./useLoad";
 
 const STATUS = { RUNNING: "em andamento", FINISHED: "terminada", ABORTED: "interrompida", PRACTICE: "treino" };
 
 export default function MatchesTab() {
   const { data, error } = useLoad(listMatches);
+  const winners = (match: AdminMatch) => match.players.filter((player) => player.isWinner).length;
   return (
     <section className="mt-5" aria-label="Partidas recentes">
       {error && <p role="alert" className={errorClass}>{error}</p>}
@@ -23,6 +24,7 @@ export default function MatchesTab() {
             <p className="mt-1 text-xs text-felt-500">
               {formatDateTime(match.startedAt)} · sala {match.roomCode} · anfitrião {match.host.displayName} ·{" "}
               {match.roundsTotal} rodada(s)
+              {match.status === "FINISHED" && winners(match) === 0 ? " · sem vencedor" : ""}
             </p>
             <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-felt-700">
               {match.players.map((player) => (
@@ -30,7 +32,7 @@ export default function MatchesTab() {
                   {match.status === "FINISHED" ? player.placement + ". " : ""}
                   {player.user.displayName}
                   {match.status === "RUNNING" ? "" : ` (${player.finalScore} pts)`}
-                  {player.isWinner ? " · venceu" : ""}
+                  {player.isWinner ? (winners(match) > 1 ? " · empatou em 1.º" : " · venceu") : ""}
                 </li>
               ))}
             </ul>

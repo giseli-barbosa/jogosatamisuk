@@ -128,7 +128,7 @@ export function ForcaBoard({ state, me, send, players }: ForcaBoardProps) {
           Rodada {Number(state.roundIndex ?? 1)}/{Number(state.rounds ?? 3)}
         </span>
         <span className={chipCls}>
-          Tema: <b className="text-[color:var(--color-brass-300)]">{String(state.theme ?? "")}</b>
+          Tema: <b className="text-[color:var(--color-rule,var(--color-brass-300))]">{String(state.theme ?? "")}</b>
         </span>
         <span className={chipCls}>{DIFFICULTY_LABELS[normalizeDifficulty(state.difficulty, "MEDIA")]}</span>
         <span className={chipCls}>
@@ -221,7 +221,7 @@ export function ForcaBoard({ state, me, send, players }: ForcaBoardProps) {
           className="w-full max-w-md rounded-2xl border border-[color:var(--color-brass-500)]/60 bg-[color:var(--color-brass-500)]/15 px-4 py-4 text-center"
         >
           <p>
-            A palavra era <b className="font-display text-xl text-[color:var(--color-brass-300)]">{state.word}</b>
+            A palavra era <b className="font-display text-xl text-[color:var(--color-rule,var(--color-brass-300))]">{state.word}</b>
           </p>
           <p className="mt-2 text-lg leading-snug">{state.hint}</p>
           <p className="mt-2 text-sm opacity-80">
@@ -253,7 +253,7 @@ export function ForcaBoard({ state, me, send, players }: ForcaBoardProps) {
                 "min-h-10 rounded-lg text-base font-bold transition " +
                 focusCls +
                 (hit
-                  ? "bg-[color:var(--color-brass-500)] text-[color:var(--color-ink)]"
+                  ? "bg-[color:var(--color-brass-500)] text-[color:var(--color-on-brass,var(--color-ink))]"
                   : used
                     ? "bg-[color:var(--color-felt-900)] line-through opacity-40"
                     : "bg-[color:var(--color-felt-700)] hover:bg-[color:var(--color-felt-500)]" +
@@ -283,7 +283,7 @@ export function ForcaBoard({ state, me, send, players }: ForcaBoardProps) {
             type="submit"
             disabled={!myTurn || word.trim().length === 0}
             className={
-              "min-h-10 rounded-xl bg-[color:var(--color-brass-500)] px-4 font-bold text-[color:var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-50 " +
+              "min-h-10 rounded-xl bg-[color:var(--color-brass-500)] px-4 font-bold text-[color:var(--color-on-brass,var(--color-ink))] disabled:cursor-not-allowed disabled:opacity-50 " +
               focusCls
             }
           >
@@ -291,7 +291,7 @@ export function ForcaBoard({ state, me, send, players }: ForcaBoardProps) {
           </button>
           {/* O aviso fica junto do campo: acima da forca, ele sai da tela de quem está digitando. */}
           {notice ? (
-            <p role="alert" className="min-h-5 w-full text-sm font-bold text-[color:var(--color-brass-300)]">
+            <p role="alert" className="min-h-5 w-full text-sm font-bold text-[color:var(--color-rule,var(--color-brass-300))]">
               {notice}
             </p>
           ) : (

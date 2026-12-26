@@ -99,3 +99,11 @@ test("par certo fica aberto e mantém a vez", () => {
   assert.equal(view.turnUserId, "a");
   assert.equal(view.pairsFound, 1);
 });
+
+test("encerrar a rodada durante a conferência não descarta o par já virado", () => {
+  const state = newRound({ pairs: 6 });
+  flip(state, "a", 0);
+  flip(state, "a", state.faces.indexOf(state.faces[0], 1));
+  assert.equal(memoria.onTimer!(state, "force", T0 + 1100).roundOver, true);
+  assert.deepEqual(memoria.roundResult(state)!.points, { a: 10, b: 0 });
+});

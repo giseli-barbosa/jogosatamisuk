@@ -65,6 +65,20 @@ export const STOP_REVIEW_EXTRA_MS = 60_000;
 
 const LETTERS = "ABCDEFGHILMNOPRSTUV";
 
+/** Sorteia uma letra que ainda não saiu na sala. Quando todas saíram, recomeça sem repetir as desta partida. */
+function pickLetter(ctx: GameContext, roundIndex: number): string {
+  const used = ctx.used ?? new Set<string>();
+  let pool = Array.from(LETTERS).filter((letter) => !used.has(letter));
+  if (pool.length === 0) {
+    // As últimas da lista são as das rodadas anteriores desta partida.
+    for (const letter of Array.from(used).slice(0, used.size - (roundIndex - 1))) used.delete(letter);
+    pool = Array.from(LETTERS).filter((letter) => !used.has(letter));
+  }
+  const letter = pool[ctx.rng.int(pool.length)];
+  used.add(letter);
+  return letter;
+}
+
 function cleanAnswer(value: unknown): string {
   return String(value ?? "")
     .replace(/[\u0000-\u001f]/g, "")
@@ -179,7 +193,7 @@ class StopPlugin implements GamePlugin<StopState> {
     const categories = rules.categories as string[];
     const state: StopState = {
       game: "stop",
-      letter: LETTERS[ctx.rng.int(LETTERS.length)],
+      letter: pickLetter(ctx, roundIndex),
       categories,
       players,
       answers: emptyAnswers(players),

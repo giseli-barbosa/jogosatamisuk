@@ -4,6 +4,7 @@ import { config } from "./config";
 import { initDb, prisma, disconnectDb } from "./db/client";
 import { createApp } from "./app";
 import { attachRealtime } from "./realtime/io";
+import { keepSessionsPruned } from "./services/auth.service";
 import { ensureSeed } from "./services/seed.service";
 import { registerPlugins } from "./plugins";
 
@@ -22,6 +23,9 @@ async function main(): Promise<void> {
   await initDb();
   await ensureSeed();
   registerPlugins();
+  // As salas vivem na memória: partida "em andamento" agora é sobra de uma queda.
+  await abortRunningMatches();
+  await keepSessionsPruned();
 
   const server = http.createServer(createApp());
   const io = attachRealtime(server);

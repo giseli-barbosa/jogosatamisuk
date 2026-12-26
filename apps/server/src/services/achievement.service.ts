@@ -6,6 +6,7 @@ import type { StandingRow } from "./match.service";
 export interface UnlockedAchievement {
   userId: string;
   slug: string;
+  name: string;
 }
 
 interface RoundSummary {
@@ -37,15 +38,14 @@ export async function evaluateAchievements(
         data: { userId, achievementId: achievement.id, matchId },
       });
       granted.add(key);
-      unlocked.push({ userId, slug });
+      unlocked.push({ userId, slug, name: achievement.name });
     } catch (error) {
       const code = isRecord(error) && typeof error.code === "string" ? error.code : "";
       if (code !== "P2002") throw error;
     }
   }
 
-  const winner = standings.find((row) => row.isWinner);
-  if (winner) {
+  for (const winner of standings.filter((row) => row.isWinner)) {
     await grant(winner.userId, "primeira-vitoria");
     const recent = await prisma.matchPlayer.findMany({
       where: { userId: winner.userId, match: { status: "FINISHED" } },

@@ -23,6 +23,8 @@ const MESSAGES: Record<string, string> = {
   UPSTREAM_UNAVAILABLE: "O servidor está indisponível no momento.",
   // Salas
   ROOM_NOT_FOUND: "Esta sala não existe mais. Peça um novo link a quem convidou.",
+  ROOM_GONE:
+    "Esta sala não existe mais. Talvez o servidor tenha reiniciado, ou ela foi encerrada enquanto você estava sem conexão. Crie outra no salão para continuar.",
   ROOM_FULL: "A mesa está cheia e não aceita espectadores.",
   ROOM_LIMIT: "Há salas demais abertas agora. Tente daqui a pouco.",
   MATCH_IN_PROGRESS: "A partida já começou e a sala não aceita espectadores.",
@@ -35,6 +37,7 @@ const MESSAGES: Record<string, string> = {
   SESSION_ENDED: "Sua sessão foi encerrada. Entre novamente.",
   OTHER_TAB: "Você abriu esta sala em outra aba ou aparelho.",
   LEFT_ELSEWHERE: "Você saiu desta sala em outra aba ou aparelho.",
+  ROUND_OVER: "Esta rodada já terminou.",
   HOST_ONLY: "Só o anfitrião pode fazer isso.",
   NOT_READY: "Falta alguém se marcar como pronto.",
   OFFLINE: "Sem conexão com o servidor.",

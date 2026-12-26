@@ -243,6 +243,8 @@ export function clearRoomTheme(target?: HTMLElement | null): void {
 
 export interface LobbySettingsProps {
   room: RoomSnapshot;
+  /** Rodada na mesa. `phase`: só no Stop. `over`: os pontos já foram contados. */
+  round: { index: number; phase?: string; over: boolean } | null;
   me: string | null;
   rules: RoomSettingsControl;
   /** Fica `true` enquanto a lista de categorias digitada não for a da sala. */
@@ -278,7 +280,7 @@ const btnGhost =
 const stepBtn =
   "grid size-8 place-items-center rounded-lg border border-[color:var(--color-wood-700)]/40 bg-[color:var(--color-ivory-100)] text-base font-bold transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--color-brass-500)]";
 
-export default function LobbySettings({ room, me, rules, unsaved, onEmit, onToast }: LobbySettingsProps) {
+export default function LobbySettings({ room, round, me, rules, unsaved, onEmit, onToast }: LobbySettingsProps) {
   const isHost = room.hostId === me;
   const seated = room.players.some((seat) => seat.userId === me);
   const meta = GAME_META[room.gameSlug];
@@ -476,7 +478,22 @@ export default function LobbySettings({ room, me, rules, unsaved, onEmit, onToas
       <p className="mt-2 rounded-lg bg-[color:var(--color-brass-500)]/10 px-3 py-2 text-xs">{note}</p>
 
       {isHost && locked && (
-        <div className="mt-3">
+        <div className="mt-3 flex flex-wrap gap-2">
+          {round && (
+            <ConfirmButton
+              label="Encerrar rodada"
+              confirmLabel={round.phase === "ANSWERING" ? "Parar e ir para a revisão?" : "Encerrar e contar os pontos?"}
+              // Sem `busy`: desligar o botão durante o envio tiraria dele o foco do teclado.
+              disabled={round.over}
+              onConfirm={() =>
+                void emit(
+                  C2S.ROUND_FORCE_END,
+                  { roundIndex: round.index, phase: round.phase },
+                  round.phase === "ANSWERING" ? "Respostas encerradas." : "Rodada encerrada."
+                )
+              }
+            />
+          )}
           <ConfirmButton
             label="Encerrar partida"
             confirmLabel="Encerrar para todos?"
@@ -662,7 +679,7 @@ export default function LobbySettings({ room, me, rules, unsaved, onEmit, onToas
                 {isHost && spectator.userId !== me && freeSeats > 0 && (
                   <button
                     type="button"
-                    className="rounded-full bg-[color:var(--color-brass-500)] px-2 py-0.5 text-[10px] font-bold text-[color:var(--color-ink)] disabled:opacity-50"
+                    className="rounded-full bg-[color:var(--color-brass-500)] px-2 py-0.5 text-[10px] font-bold text-[color:var(--color-on-brass,var(--color-ink))] disabled:opacity-50"
                     disabled={busy}
                     onClick={() =>
                       emit("lobby:promote", { userId: spectator.userId }, spectator.displayName + " foi convidado a sentar.")

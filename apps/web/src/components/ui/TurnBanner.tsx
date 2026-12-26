@@ -50,13 +50,13 @@ export function TurnBanner({ name, mine, finished, finishedLabel, deadlineAt, tu
         ) : !active ? (
           "Aguardando"
         ) : mine ? (
-          <b className="inline-block rounded-lg bg-[color:var(--color-brass-500)] px-2.5 py-0.5 font-display text-lg font-black leading-tight text-[color:var(--color-ink)] sm:text-xl">
+          <b className="inline-block rounded-lg bg-[color:var(--color-brass-500)] px-2.5 py-0.5 font-display text-lg font-black leading-tight text-[color:var(--color-on-brass,var(--color-ink))] sm:text-xl">
             Sua vez, {name}!
           </b>
         ) : (
           <>
             Vez de{" "}
-            <b className="font-display text-lg font-black text-[color:var(--color-brass-300)] sm:text-xl underline decoration-2 underline-offset-4">
+            <b className="font-display text-lg font-black text-[color:var(--color-rule,var(--color-brass-300))] sm:text-xl underline decoration-2 underline-offset-4">
               {name}
             </b>
           </>

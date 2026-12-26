@@ -29,13 +29,13 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
 
   socket.on(C2S.ROUND_FORCE_END, (payload: unknown, ack?: (response: unknown) => void) => {
     if (!allow(socket.id, "lobby", 4, 2)) return ack?.(fail("RATE_LIMITED"));
-    const parsed = roundForceEndSchema.safeParse(payload ?? {});
+    const parsed = roundForceEndSchema.safeParse(payload);
     if (!parsed.success) return ack?.(fail("INVALID_BODY"));
     const room = rooms.roomOf(user.id);
     if (!room) return ack?.(fail("ROOM_NOT_FOUND"));
     if (room.hostId !== user.id) return ack?.(fail("HOST_ONLY"));
     if (!room.match) return ack?.(fail("MATCH_IN_PROGRESS", "Nenhuma partida ativa"));
-    matchService.forceEndRound(io, room);
+    if (!matchService.forceEndRound(io, room, parsed.data)) return ack?.(fail("ROUND_OVER"));
     ack?.(ok({ ending: true }));
   });
 

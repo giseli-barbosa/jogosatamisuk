@@ -32,7 +32,7 @@ export function MemoriaBoard({ state, me, send, players }: MemoriaBoardProps) {
         name={turnName}
         mine={myTurn}
         finished={finished}
-        finishedLabel="Todos os pares encontrados"
+        finishedLabel={state.pairsFound === state.pairsTotal ? "Todos os pares encontrados" : "Rodada encerrada"}
         deadlineAt={Number(state.deadlineAt ?? 0)}
         turnSeconds={Number(state.turnSeconds ?? 30)}
       />

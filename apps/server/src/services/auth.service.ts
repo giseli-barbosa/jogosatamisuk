@@ -108,3 +108,16 @@ export async function pruneExpiredSessions(): Promise<number> {
   });
   return result.count;
 }
+
+/** Limpa as sessões vencidas agora e uma vez por dia. */
+export function keepSessionsPruned(): Promise<void> {
+  const prune = async () => {
+    try {
+      await pruneExpiredSessions();
+    } catch (err) {
+      console.error("[jogos] falha ao limpar sessões vencidas:", err);
+    }
+  };
+  setInterval(() => void prune(), DAY_MS).unref();
+  return prune();
+}
