@@ -8,6 +8,7 @@ const MESSAGES: Record<string, string> = {
   BAD_PIN: "O PIN deve ter de 4 a 12 caracteres.",
   EMAIL_TAKEN: "Este e-mail já tem uma conta. Tente entrar.",
   NAME_TAKEN: "Este nome já está em uso. Escolha outro.",
+  SIGNUP_CLOSED: "No momento, só cria conta quem tem um convite ou o link de uma sala aberta.",
   INVITE_INVALID: "Convite inválido, expirado ou esgotado.",
   RESET_INVALID: "Este link é inválido, venceu ou já foi usado. Peça outro.",
   CONFIRM_INVALID: "Este link é inválido, venceu ou já foi usado. Entre com a sua senha ou peça outro link.",
@@ -46,5 +47,7 @@ export function codeText(code: string): string {
 }
 
 export function errorText(error: unknown): string {
-  return error instanceof ApiError ? codeText(error.code) : "Erro inesperado. Tente novamente.";
+  if (!(error instanceof ApiError)) return "Erro inesperado. Tente novamente.";
+  // O texto vem do servidor porque leva o motivo escrito pelo administrador.
+  return error.code === "ACCOUNT_DISABLED" ? error.message : codeText(error.code);
 }

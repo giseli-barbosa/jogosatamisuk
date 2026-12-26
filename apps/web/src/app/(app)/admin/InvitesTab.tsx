@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { createInvite, listInvites, revokeInvite, type Invite } from "@/lib/api";
+import { createInvite, listInvites, revokeInvite, setInviteOnly, signupOpen, type Invite } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { errorText } from "@/lib/messages";
+import ConfirmButton from "@/components/ui/ConfirmButton";
 
 const HOUR_OPTIONS = [24, 48, 72, 168, 720];
 
@@ -25,12 +26,16 @@ export default function InvitesTab() {
   const [lastUrl, setLastUrl] = useState("");
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [open, setOpen] = useState(true);
+  const [switching, setSwitching] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      setInvites(await listInvites());
+      const [list, isOpen] = await Promise.all([listInvites(), signupOpen()]);
+      setInvites(list);
+      setOpen(isOpen);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -59,6 +64,19 @@ export default function InvitesTab() {
       setError(errorText(err));
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function handleSwitch() {
+    setSwitching(true);
+    setError("");
+    try {
+      await setInviteOnly(open);
+      setOpen(!open);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSwitching(false);
     }
   }
 
@@ -100,6 +118,25 @@ export default function InvitesTab() {
 
       {!loading && (
         <section className="mt-6 space-y-5">
+          <div className="card-wood flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
+            <div className="min-w-0 flex-1 basis-56">
+              <h2 className="font-display text-base font-bold text-felt-700">
+                Cadastro só com convite: {open ? "desligado" : "ligado"}
+              </h2>
+              <p className="mt-1 text-xs text-felt-500">
+                {open
+                  ? "Qualquer pessoa que achar o site pode criar conta."
+                  : "Só cria conta quem tem um convite daqui ou o link de uma sala aberta."}
+              </p>
+            </div>
+            <ConfirmButton
+              label={open ? "Ligar" : "Desligar"}
+              confirmLabel={open ? "Fechar o cadastro?" : "Abrir para todos?"}
+              disabled={switching}
+              onConfirm={handleSwitch}
+            />
+          </div>
+
           <form onSubmit={handleCreate} className="card-wood p-5" aria-label="Criar convite">
             <h2 className="font-display text-base font-bold text-felt-700">Novo convite</h2>
             <p className="mt-1 text-xs text-felt-500">
