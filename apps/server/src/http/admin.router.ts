@@ -58,7 +58,7 @@ adminRouter.post(
     const invite = await prisma.$transaction(async (tx) => {
       const created = await invites.createInvite(tx, user.id, parsed.data);
       const detail = `usos: ${created.maxUses}` + (parsed.data.hours ? `, validade: ${parsed.data.hours} h` : "");
-      await logAction(tx, user, "INVITE_CREATED", { id: created.id, name: created.label, detail });
+      await logAction(tx, user, "INVITE_CREATED", { id: created.id, label: created.label, detail });
       return created;
     });
     res.json({ ok: true, data: { invite, url: config.PUBLIC_ORIGIN + "/convite/" + invite.token } });
@@ -72,7 +72,7 @@ adminRouter.post(
     const revoked = await prisma.$transaction(async (tx) => {
       if (!(await invites.revokeInvite(tx, id))) return false;
       const { label } = await tx.invite.findUniqueOrThrow({ where: { id } });
-      await logAction(tx, (req as AuthedRequest).user, "INVITE_REVOKED", { id, name: label });
+      await logAction(tx, (req as AuthedRequest).user, "INVITE_REVOKED", { id, label });
       return true;
     });
     if (!revoked) return fail(res, 404, "INVITE_NOT_FOUND");
@@ -164,7 +164,12 @@ adminRouter.post(
     const { isActive } = parsed.data;
     const reason = isActive ? null : parsed.data.reason || null;
     await prisma.$transaction(async (tx) => {
-      await tx.user.update({ where: { id }, data: { isActive, deactivationReason: reason } });
+      const { count } = await tx.user.updateMany({
+        where: { id, isActive: !isActive },
+        data: { isActive, deactivationReason: reason },
+      });
+      // Já estava assim: o motivo guardado fica e não há o que registrar.
+      if (count === 0) return;
       const action = isActive ? "USER_ACTIVATED" : "USER_DEACTIVATED";
       await logAction(tx, (req as AuthedRequest).user, action, { id, name, detail: reason });
     });
@@ -245,9 +250,10 @@ adminRouter.post(
   wrap(async (req, res) => {
     const io = getIo();
     const code = req.params.code.toUpperCase();
-    const closed = io ? await rooms.close(io, code, "ADMIN_CLOSED") : false;
-    if (!closed) return fail(res, 404, "ROOM_NOT_FOUND");
+    if (!io || !rooms.get(code)) return fail(res, 404, "ROOM_NOT_FOUND");
+    // Antes de fechar: a sala vive na memória, e o que não der para registrar não acontece.
     await logAction(prisma, (req as AuthedRequest).user, "ROOM_CLOSED", { name: code });
+    await rooms.close(io, code, "ADMIN_CLOSED");
     res.json({ ok: true, data: { closed: true } });
   })
 );

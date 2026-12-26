@@ -28,6 +28,9 @@ test("toda ação do painel fica registrada, sem token, link nem e-mail", async 
   await app.post(`/admin/invites/${created.invite.id}/revoke`, {}, admin);
   assert.equal((await newest())[1], "INVITE_REVOKED");
 
+  await app.post("/admin/invites", { label: "Oi redefinir-senha#abc confirmar-email#d" }, admin);
+  assert.equal((await newest())[2], "Oi [oculto] [oculto]");
+
   const reset = (await act("reset-link")).body.data;
   assert.deepEqual(await newest(), [ADMIN.name, "RESET_LINK_CREATED", "Ana", null]);
   await act("role", { role: "ADMIN" });
@@ -78,8 +81,28 @@ test("o que é recusado não entra no registro", async () => {
   assert.equal((await app.prisma.user.findUniqueOrThrow({ where: { id } })).isActive, true);
 });
 
+test("nome de conta com ponto e barra continua legível no registro", async () => {
+  const { id } = await app.account("Dr.Ana/Bia");
+  await app.post(`/admin/users/${id}/release`, {}, admin);
+  assert.equal((await newest())[2], "Dr.Ana/Bia");
+});
+
+test("repetir o estado atual não muda o motivo nem grava de novo", async () => {
+  const { id } = await app.account("Repetida");
+  const status = async (body: object) => (await app.post(`/admin/users/${id}/status`, body, admin)).body.data;
+  const before = await app.prisma.adminAction.count();
+  await status({ isActive: true });
+  assert.equal(await app.prisma.adminAction.count(), before);
+  await status({ isActive: false, reason: "Pausa" });
+  assert.deepEqual(await status({ isActive: false }), { isActive: false });
+  await Promise.all([status({ isActive: false, reason: "Outro" }), status({ isActive: false })]);
+  assert.equal((await app.prisma.user.findUniqueOrThrow({ where: { id } })).deactivationReason, "Pausa");
+  assert.equal(await app.prisma.adminAction.count(), before + 1);
+});
+
 test("sem registro, a ação também não acontece", async () => {
-  const { id } = await app.account("Caio");
+  const { id, cookie } = await app.account("Caio");
+  const { code } = (await emit(await app.socket(cookie), "room:create", { gameSlug: "stop" })).data.room;
   await app.prisma.$executeRawUnsafe(
     `CREATE TRIGGER trava BEFORE INSERT ON "AdminAction" BEGIN SELECT RAISE(ABORT, 'sem registro'); END`
   );
@@ -90,6 +113,8 @@ test("sem registro, a ação também não acontece", async () => {
     assert.equal(await status(`/admin/users/${id}/role`, { role: "ADMIN" }), 500);
     assert.equal(await status(`/admin/users/${id}/reset-link`, {}), 500);
     assert.equal(await status("/admin/invites", {}), 500);
+    assert.equal(await status(`/admin/rooms/${code}/close`, {}), 500);
+    assert.equal((await app.get("/rooms/" + code)).status, 200, "a sala continua aberta");
     assert.equal(await status("/admin/invite-only", { enabled: true }), 500);
     const row = await app.prisma.user.findUniqueOrThrow({ where: { id } });
     assert.deepEqual([row.isActive, row.role], [true, "PLAYER"]);
@@ -144,6 +169,7 @@ test("cadastro só com convite: barra o cadastro avulso, aceita convite e link d
   // Fechado, a resposta é a mesma para nome ou e-mail livre e já usado.
   assert.deepEqual((await signUp({ email: host.email })).body, alone.body);
   assert.deepEqual((await signUp({ displayName: "Dora" })).body, alone.body);
+  assert.deepEqual((await signUp({ displayName: ADMIN.name })).body, alone.body);
   const bad = [
     "/entrar/ZZZZZZ", "/sala/ZZZZZZ", "/salao", "/entrar/", "/entrar?codigo=" + code,
     "/perfil/entrar/" + code, "https://exemplo.com/entrar/" + code, code, [`/entrar/${code}`], { code },
@@ -246,12 +272,15 @@ test("limpeza apaga só conta nunca confirmada, com mais de 7 dias e sem nenhum 
     "link de confirmação ainda válido": await create("k8", {
       emailVerifications: { create: { email: "k8@example.com", tokenHash: "t8", expiresAt: soon } },
     }),
-    "link de senha ainda válido": await create("k9", {
+    "link de senha do administrador ainda válido": await create("k9", {
       passwordResets: { create: { tokenHash: "t9", expiresAt: soon } },
     }),
     "anfitriã de partida": await create("k10", { hostedMatches: { create: { roomCode: "A", gameSlug: "stop" } } }),
   };
   const match = await prisma.match.findFirstOrThrow({ where: { hostId: kept["anfitriã de partida"] } });
+  const reactivated = await create("k13", { isActive: false });
+  await app.post(`/admin/users/${reactivated}/status`, { isActive: true }, admin);
+  kept["reativada há pouco"] = reactivated;
   kept["jogou uma partida"] = await create("k11", { matches: { create: { matchId: match.id } } });
   const round = await prisma.round.create({ data: { matchId: match.id, index: 0 } });
   kept["pontuou numa rodada"] = await create("k12", { roundScores: { create: { roundId: round.id } } });
@@ -274,6 +303,8 @@ test("limpeza apaga só conta nunca confirmada, com mais de 7 dias e sem nenhum 
   assert.equal(await prisma.user.count({ where: { id: gone } }), 0);
   for (const [why, id] of Object.entries(kept)) assert.equal(await prisma.user.count({ where: { id } }), 1, why);
   assert.equal(await pruneUnconfirmed(), 0);
+  await prisma.adminAction.updateMany({ where: { targetId: reactivated }, data: { createdAt: old() } });
+  assert.equal(await pruneUnconfirmed(), 1, "a proteção de quem foi reativado dura 7 dias");
 
   // O convite continua gasto: a exclusão não devolve o uso a quem tiver o link antigo.
   const listed = (await app.get("/admin/invites", admin)).body.data.invites.find((row: any) => row.id === invite.id);
@@ -283,4 +314,49 @@ test("limpeza apaga só conta nunca confirmada, com mais de 7 dias e sem nenhum 
 
   await prisma.user.delete({ where: { id: kept["conta mestra"] } });
   await prisma.user.update({ where: { id: master.id }, data: { displayName: ADMIN.name } });
+});
+
+test("reenviar e recuperar tratam igual o e-mail livre e o de outra conta, sem entregar link a mais", async (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  const { pruneUnconfirmed, resendVerification, requestReset } = await import("../src/services/account.service");
+  const { prisma } = app;
+  await pruneUnconfirmed();
+  const confirmed = await app.account("Dona");
+  const released = await app.account("Liberada");
+  await prisma.user.update({ where: { id: released.id }, data: { emailVerifiedAt: null } });
+  const probe = async (displayName: string, email: string) => {
+    await app.post("/auth/register", { displayName, email, password: "senha-da-sonda" });
+    const { id } = await prisma.user.findUniqueOrThrow({ where: { displayName } });
+    await prisma.emailVerification.updateMany({ where: { userId: id }, data: { usedAt: new Date(), createdAt: new Date(0) } });
+    await prisma.user.update({ where: { id }, data: { createdAt: new Date(Date.now() - 8 * 86_400_000) } });
+    return { id, email };
+  };
+  const probes = [
+    await probe("Alvo livre", "alvo@example.com"),
+    await probe("Alvo com dona", confirmed.email),
+    await probe("Alvo liberada", released.email),
+  ];
+  const live = (userId: string) => prisma.emailVerification.count({ where: { userId, usedAt: null } });
+
+  lines.length = 0;
+  for (const { id, email } of probes) {
+    await resendVerification(email);
+    assert.equal(await live(id), 1, email);
+  }
+  const links = lines.filter((line) => line.includes("/confirmar-email"));
+  assert.equal(links.length, 2, "um para o endereço livre e um para a conta liberada");
+  assert.equal(lines.filter((line) => line.includes("o dono receberia um aviso")).length, 2);
+  assert.equal(await live(released.id), 1);
+  assert.equal(await pruneUnconfirmed(), 0);
+
+  // O limite por hora também vale para quem só pediu o endereço.
+  for (let i = 0; i < 4; i += 1) await resendVerification(confirmed.email);
+  assert.ok((await prisma.emailSend.count({ where: { userId: probes[1].id, kind: "verify" } })) <= 3);
+
+  // Recuperar a senha não pode salvar da limpeza só quem ficou com o endereço.
+  const userId = { in: probes.map(({ id }) => id) };
+  await prisma.emailVerification.updateMany({ where: { userId }, data: { usedAt: new Date() } });
+  for (const { email } of probes) await requestReset(email);
+  assert.equal(await pruneUnconfirmed(), 3);
 });

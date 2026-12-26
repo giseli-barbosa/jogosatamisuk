@@ -16,14 +16,15 @@ export type AdminActionKind =
 
 /** Rótulo e motivo são texto livre: e-mails e links colados neles não entram no registro. */
 function redact(text: string | null | undefined): string | null {
-  return text ? text.replace(/\S*(?:@|:\/\/|\.\w+\/|convite\/)\S*/g, "[oculto]") : null;
+  return text ? text.replace(/\S*(?:@|:\/\/|\.\w+\/|convite\/|redefinir-senha|confirmar-email)\S*/g, "[oculto]") : null;
 }
 
 export async function logAction(
   db: Prisma.TransactionClient,
   actor: { id: string; displayName: string },
   action: AdminActionKind,
-  target: { id?: string; name?: string | null; detail?: string | null } = {}
+  // "name" é o nome da conta ou o código da sala; "label", o texto livre do convite.
+  target: { id?: string; name?: string; label?: string | null; detail?: string | null } = {}
 ): Promise<void> {
   await db.adminAction.create({
     data: {
@@ -31,7 +32,7 @@ export async function logAction(
       actorName: actor.displayName,
       action,
       targetId: target.id,
-      targetName: redact(target.name),
+      targetName: target.name?.replace(/\S*@\S*/g, "[oculto]") ?? redact(target.label),
       detail: redact(target.detail),
     },
   });

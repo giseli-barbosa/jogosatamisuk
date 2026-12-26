@@ -195,11 +195,20 @@ export async function sendVerification(
   }
 }
 
-/** Nunca informa se a conta existe. */
+/**
+ * Nunca informa se a conta existe. O cadastro que pediu um endereço já em uso passa pelo mesmo
+ * caminho (o dono recebe o aviso, não o link): sem isso, só ele perderia o prazo e seria apagado.
+ */
 export async function resendVerification(email: string, next?: string): Promise<void> {
-  const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || !user.isActive || user.emailVerifiedAt) return;
-  await sendVerification(user, email, next);
+  const holder = await prisma.user.findUnique({ where: { email } });
+  if (holder?.isActive && !holder.emailVerifiedAt) await sendVerification(holder, email, next);
+  if (holder?.mustVerifyEmail) return;
+  // O mais antigo, porque com o endereço livre é o primeiro cadastro que fica com ele.
+  const claimant = await prisma.user.findFirst({
+    where: { claimedEmail: email, mustVerifyEmail: true, isActive: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (claimant) await sendVerification(claimant, email, next);
 }
 
 const invalidLink = () => serviceError("CONFIRM_INVALID", "Link inválido, vencido ou já usado");
@@ -286,13 +295,20 @@ async function releaseAbandoned(db: Prisma.TransactionClient, displayName: strin
  */
 export async function pruneUnconfirmed(): Promise<number> {
   const now = new Date();
+  const cutoff = new Date(now.getTime() - UNCONFIRMED_DAYS * 24 * 60 * MINUTE_MS);
   const live = { usedAt: null, expiresAt: { gt: now } };
   // Na transação, ninguém confirma a conta entre a consulta e a exclusão.
-  const { count } = await prisma.$transaction((tx) =>
-    tx.user.deleteMany({
+  const { count } = await prisma.$transaction(async (tx) => {
+    // Quem o administrador reativou ganha outros 7 dias.
+    const reactivated = await tx.adminAction.findMany({
+      where: { action: "USER_ACTIVATED", createdAt: { gte: cutoff } },
+      select: { targetId: true },
+    });
+    return tx.user.deleteMany({
       where: {
+        id: { notIn: reactivated.flatMap((row) => row.targetId ?? []) },
         mustVerifyEmail: true,
-        createdAt: { lt: new Date(now.getTime() - UNCONFIRMED_DAYS * 24 * 60 * MINUTE_MS) },
+        createdAt: { lt: cutoff },
         lastSeenAt: null,
         isActive: true,
         role: "PLAYER",
@@ -303,10 +319,12 @@ export async function pruneUnconfirmed(): Promise<number> {
         roundScores: { none: {} },
         invitesCreated: { none: {} },
         emailVerifications: { none: live },
-        passwordResets: { none: live },
+        // Só o link do administrador: o enviado por e-mail não existe quando o endereço é de outra
+        // conta, e proteger por ele revelaria isso.
+        passwordResets: { none: { ...live, email: null } },
       },
-    })
-  );
+    });
+  });
   return count;
 }
 
@@ -350,10 +368,15 @@ export async function register(
   hasRoomLink: boolean,
   userAgent?: string
 ) {
+  const assertOpen = async (db: Prisma.TransactionClient) => {
+    if (!hasRoomLink && (await inviteOnly(db))) throw serviceError("SIGNUP_CLOSED", "O cadastro é só com convite");
+  };
+  // Antes de olhar os dados, para a recusa ser sempre a mesma; e na transação, que é a que vale.
+  await assertOpen(prisma);
   const data = newAccountData(input);
   const user = await prisma
     .$transaction(async (tx) => {
-      if (!hasRoomLink && (await inviteOnly(tx))) throw serviceError("SIGNUP_CLOSED", "O cadastro é só com convite");
+      await assertOpen(tx);
       return createAccount(tx, data);
     })
     .catch(rethrowUnique);
