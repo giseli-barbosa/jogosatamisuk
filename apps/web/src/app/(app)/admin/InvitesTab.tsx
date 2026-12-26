@@ -26,21 +26,19 @@ export default function InvitesTab() {
   const [lastUrl, setLastUrl] = useState("");
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [open, setOpen] = useState(true);
+  /** null: ainda não se sabe, então a chave não aparece. */
+  const [open, setOpen] = useState<boolean | null>(null);
   const [switching, setSwitching] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    try {
-      const [list, isOpen] = await Promise.all([listInvites(), signupOpen()]);
-      setInvites(list);
-      setOpen(isOpen);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setLoading(false);
-    }
+    const [list, isOpen] = await Promise.allSettled([listInvites(), signupOpen()]);
+    if (list.status === "fulfilled") setInvites(list.value);
+    setOpen(isOpen.status === "fulfilled" ? isOpen.value : null);
+    const failed = [list, isOpen].find((result) => result.status === "rejected");
+    if (failed) setError(errorText(failed.reason));
+    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -68,6 +66,7 @@ export default function InvitesTab() {
   }
 
   async function handleSwitch() {
+    if (open === null) return;
     setSwitching(true);
     setError("");
     try {
@@ -118,24 +117,26 @@ export default function InvitesTab() {
 
       {!loading && (
         <section className="mt-6 space-y-5">
-          <div className="card-wood flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
-            <div className="min-w-0 flex-1 basis-56">
-              <h2 className="font-display text-base font-bold text-felt-700">
-                Cadastro só com convite: {open ? "desligado" : "ligado"}
-              </h2>
-              <p className="mt-1 text-xs text-felt-500">
-                {open
-                  ? "Qualquer pessoa que achar o site pode criar conta."
-                  : "Só cria conta quem tem um convite daqui ou o link de uma sala aberta."}
-              </p>
+          {open !== null && (
+            <div className="card-wood flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
+              <div className="min-w-0 flex-1 basis-56">
+                <h2 className="font-display text-base font-bold text-felt-700">
+                  Cadastro só com convite: {open ? "desligado" : "ligado"}
+                </h2>
+                <p className="mt-1 text-xs text-felt-500">
+                  {open
+                    ? "Qualquer pessoa que achar o site pode criar conta."
+                    : "Só cria conta quem tem um convite daqui ou o link de uma sala aberta."}
+                </p>
+              </div>
+              <ConfirmButton
+                label={open ? "Ligar" : "Desligar"}
+                confirmLabel={open ? "Fechar o cadastro?" : "Abrir para todos?"}
+                disabled={switching}
+                onConfirm={handleSwitch}
+              />
             </div>
-            <ConfirmButton
-              label={open ? "Ligar" : "Desligar"}
-              confirmLabel={open ? "Fechar o cadastro?" : "Abrir para todos?"}
-              disabled={switching}
-              onConfirm={handleSwitch}
-            />
-          </div>
+          )}
 
           <form onSubmit={handleCreate} className="card-wood p-5" aria-label="Criar convite">
             <h2 className="font-display text-base font-bold text-felt-700">Novo convite</h2>
