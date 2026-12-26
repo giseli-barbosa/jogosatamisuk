@@ -68,6 +68,17 @@ test("sair passa a vez ao próximo; sair quem já jogou não muda a vez; quem se
   assert.deepEqual(state.pairsBy, { a: 0, b: 0, c: 0, d: 0, e: 0 });
 });
 
+test("quem está fora desde antes da rodada só entra no placar quando aparece", () => {
+  for (const plugin of [forca, memoria]) {
+    const { state, turn, presence } = round(plugin, "a");
+    const board = () => Object.keys(state.correctBy ?? state.pairsBy);
+    presence("aZ");
+    assert.deepEqual([board(), state.turnOrder], [["a"], ["a"]]);
+    presence("az");
+    assert.deepEqual([board(), turn()], [["a", "z"], "a"]);
+  }
+});
+
 test("Memória: cair com duas cartas viradas não interrompe a conferência", () => {
   const { state, timers, turn, presence, fire } = round(memoria, "ab");
   const second = state.faces.lastIndexOf(state.faces[0]);

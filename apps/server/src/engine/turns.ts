@@ -71,7 +71,8 @@ export function nextTurn(ctx: GameContext | undefined, state: TurnState, now: nu
 /** Acerta a fila com quem está na mesa: entra no fim quem sentou, sai quem saiu. */
 export function syncTurns(ctx: GameContext | undefined, state: TurnState, seats: PlayerSeat[], now: number): void {
   const before = currentPlayer(state);
-  const seated = seats.map((seat) => seat.userId);
+  // Quem está fora desde antes da rodada só entra na fila quando aparecer.
+  const seated = seats.filter((seat) => seat.connected || state.turnOrder.includes(seat.userId)).map((seat) => seat.userId);
   state.online = seats.filter((seat) => seat.connected).map((seat) => seat.userId);
 
   const removedBefore = state.turnOrder.slice(0, state.turnIdx).filter((id) => !seated.includes(id)).length;

@@ -46,11 +46,6 @@ function toPublicSeat(seat: {
   };
 }
 
-/** Treino: uma pessoa só jogou, do começo ao fim. */
-function isPractice(match: MatchRuntime): boolean {
-  return Object.keys(match.totals).length === 1;
-}
-
 class MatchService {
   private ending = new Set<string>();
 
@@ -106,7 +101,7 @@ class MatchService {
       version: room.version,
       totals: Object.assign({}, match.totals),
       roundCounted: match.roundCounted,
-      practice: isPractice(match),
+      practice: match.practice,
       state: plugin.publicState(match.state, userId),
     };
   }
@@ -142,9 +137,13 @@ class MatchService {
   /** Sem oponente, só começa com `solo`: quem clicou já foi avisado de que vai treinar. */
   async start(io: Server, room: Room, solo = false): Promise<string> {
     if (room.phase !== "LOBBY" || room.starting) throw serviceError("MATCH_IN_PROGRESS", "A partida já começou.");
-    const connected = room.connectedSeats();
-    if (connected.length === 0) throw serviceError("NOT_READY", "Não há ninguém conectado à mesa.");
-    if (connected.length === 1 && !solo) throw serviceError("SOLO_CONFIRM", "Não há oponente na sala.");
+    const players = () => {
+      const seats = room.connectedSeats();
+      if (room.closed || seats.length === 0) throw serviceError("NOT_READY", "Não há ninguém conectado à mesa.");
+      if (seats.length === 1 && !solo) throw serviceError("SOLO_CONFIRM", "Não há oponente na sala.");
+      return seats;
+    };
+    let connected = players();
     const plugin = this.bindPlugin(io, room);
     let match;
     room.starting = true;
@@ -158,10 +157,12 @@ class MatchService {
           players: { create: connected.map((seat) => ({ userId: seat.userId })) },
         },
       });
-      // Enquanto o banco gravava, a sala pode ter fechado ou esvaziado.
-      if (room.closed || room.connectedSeats().length === 0) {
+      // Enquanto o banco gravava, alguém pode ter saído ou a sala pode ter fechado.
+      try {
+        connected = players();
+      } catch (error) {
         await prisma.match.update({ where: { id: match.id }, data: { status: "ABORTED", endedAt: new Date() } });
-        throw serviceError("NOT_READY", "Não há ninguém conectado à mesa.");
+        throw error;
       }
     } finally {
       room.starting = false;
@@ -172,7 +173,7 @@ class MatchService {
       totals[seat.userId] = 0;
       names[seat.userId] = seat.displayName;
     }
-    room.match = { matchId: match.id, roundIndex: 0, state: null, totals, names, roundCounted: false, plugin };
+    room.match = { matchId: match.id, roundIndex: 0, state: null, totals, names, practice: connected.length === 1, roundCounted: false, decided: false, plugin };
     room.phase = "PLAYING";
     room.version = 0;
     const seats = Array.from(room.seats.values());
@@ -204,6 +205,8 @@ class MatchService {
   private enroll(room: Room, match: MatchRuntime, userId: string): void {
     const seat = room.seats.get(userId);
     if (!seat) return;
+    // Sentar com a rodada já contada não é jogá-la: o placar espera a próxima.
+    if (match.totals[userId] === undefined && (!seat.connected || match.roundCounted)) return;
     match.totals[userId] ??= 0;
     match.names[userId] = seat.displayName;
     seat.score = match.totals[userId];
@@ -305,6 +308,9 @@ class MatchService {
       if (seat) seat.score = match.totals[userId];
     }
     match.roundCounted = true;
+    const isLast =
+      match.roundIndex >= this.roundsOf(room) || (plugin ? plugin.isMatchOver(match.state) : true);
+    match.decided = isLast;
 
     try {
       await prisma.round.create({
@@ -328,8 +334,6 @@ class MatchService {
     // A partida pode ter sido encerrada enquanto o banco gravava.
     if (room.match !== match || match.closing) return;
 
-    const isLast =
-      match.roundIndex >= this.roundsOf(room) || (plugin ? plugin.isMatchOver(match.state) : true);
     const matchId = match.matchId;
     const totals = Object.keys(match.totals).map((userId) => ({
       userId,
@@ -362,11 +366,12 @@ class MatchService {
   endMatch(io: Server, room: Room, status: "FINISHED" | "ABORTED"): Promise<void> {
     const match = room.match;
     if (!match) return Promise.resolve();
-    match.closing ??= this.closeMatch(io, room, match, status === "FINISHED" && isPractice(match) ? "PRACTICE" : status);
+    const finished = status === "FINISHED" || match.decided;
+    match.closing ??= this.closeMatch(io, room, match, !finished ? "ABORTED" : match.practice ? "PRACTICE" : "FINISHED");
     return match.closing;
   }
 
-  /** `PRACTICE` é a partida terminada por uma pessoa só: fica fora do ranking, do histórico e das medalhas. */
+  /** `PRACTICE` é o treino que foi até o fim: fica fora do ranking, do histórico e das medalhas. */
   private async closeMatch(
     io: Server,
     room: Room,
@@ -399,6 +404,8 @@ class MatchService {
           where: { id: matchId },
           data: { status, endedAt: new Date(), roundsTotal: roundIndex },
         });
+        // Quem desistiu antes de a partida começar não leva derrota.
+        await tx.matchPlayer.deleteMany({ where: { matchId, userId: { notIn: standings.map((row) => row.userId) } } });
         for (let i = 0; i < standings.length; i += 1) {
           const row = standings[i];
           // upsert: quem sentou com a partida em andamento ainda não tem registro.
@@ -428,7 +435,7 @@ class MatchService {
       standings,
       mvpUserId: standings.length > 0 ? standings[0].userId : null,
       achievements,
-      practice: isPractice(match),
+      practice: match.practice,
       aborted: status === "ABORTED",
     });
 
@@ -459,10 +466,10 @@ class MatchService {
     if (result.roundOver) void this.endRound(io, room);
   }
 
-  onSeatRemoved(io: Server, room: Room, userId: string): void {
-    const match = room.match;
-    if (!match) return;
-    if (room.connectedSeats().length === 0) {
+  onSeatRemoved(io: Server, room: Room): void {
+    if (!room.match) return;
+    // Quem está só recarregando a página ainda tem o lugar guardado, e a partida espera.
+    if (room.seats.size === 0) {
       void this.endMatch(io, room, "ABORTED");
       return;
     }

@@ -101,6 +101,23 @@ test("valor inválido não entra na configuração da sala", async () => {
   const { settings, maxPlayers } = host.seen.lobby;
   assert.deepEqual(settings, { allowSpectators: true, seatsMax: 6, pairs: 7, difficulty: "FACIL", turnSeconds: 30, rounds: 1 });
   assert.equal(maxPlayers, 6, "a Memória vai até 6 pessoas");
+
+  await emit(host.socket, "lobby:settings", { settings: { difficulty: "DIFICIL", pairs: 10 } });
+  await emit(host.socket, "lobby:settings", { settings: { difficulty: "X", pairs: null } });
+  assert.deepEqual([host.seen.lobby.settings.difficulty, host.seen.lobby.settings.pairs], ["DIFICIL", 10], "fica o que a sala tinha");
+});
+
+test("nomes que o JavaScript já usa não viram categoria: antes, derrubavam o servidor", async () => {
+  const { host } = await table("stop", 0, { categories: ["Nome", "constructor", "__proto__", "toString", "Cor"] });
+  await emit(host.socket, "lobby:settings", { settings: { rounds: 1 } });
+  assert.deepEqual(host.seen.lobby.settings.categories, ["Nome", "Cor"]);
+});
+
+test("resposta que não é função não derruba o servidor", async () => {
+  const { host } = await table("forca", 0);
+  for (const event of ["time:sync", "lobby:ready", "game:action", "room:leave"]) host.socket.emit(event, {}, "x", 1);
+  await wait(200);
+  assert.equal((await emit(host.socket, "time:sync", {})).ok, true);
 });
 
 test("desligar espectadores avisa e tira quem estava assistindo", async () => {
@@ -117,6 +134,49 @@ test("quem entra numa sala vazia vira anfitrião", async () => {
   await emit(host.socket, "room:leave");
   const heir = await person();
   assert.equal((await emit(heir.socket, "room:join", { roomCode: code })).data.room.hostId, heir.id);
+});
+
+test("quem sai enquanto a partida é criada não deixa o outro num treino sem aviso", async () => {
+  const { host, people } = await table("forca", 1);
+  for (const { socket } of people) await emit(socket, "lobby:ready", { ready: true });
+  const { rooms } = await import("../src/realtime/rooms/RoomManager");
+  const { matchService } = await import("../src/services/match.service");
+  const room = rooms.roomOf(host.id)!;
+  const io = { to: () => ({ emit() {} }), in: () => ({ socketsLeave() {} }) } as any;
+  const starting = matchService.start(io, room);
+  rooms.leave(io, people[1].id);
+  await assert.rejects(starting, { code: "SOLO_CONFIRM" });
+  assert.deepEqual([room.phase, room.starting, room.match], ["LOBBY", false, null]);
+});
+
+test("quem saiu ou recarregou no meio volta ao próprio lugar, com os pontos", async () => {
+  const { code, host, people } = await table("memoria", 1, { pairs: 6, allowSpectators: false });
+  await start(people);
+  await until(() => host.seen.game, "começou");
+  const { rooms } = await import("../src/realtime/rooms/RoomManager");
+  const state = rooms.roomOf(host.id)!.match!.state as any;
+  for (const cardId of [0, state.faces.lastIndexOf(state.faces[0])]) await act(host, { type: "flipCard", cardId });
+  await until(() => host.seen.game.state.pairsBy[host.id] === 1, "par");
+
+  // O anfitrião recarrega a página e, nesse instante, o outro sai: a partida espera.
+  host.socket.disconnect();
+  await wait(100);
+  await emit(people[1].socket, "room:leave");
+  const back = { ...host, ...track(await app.socket(host.cookie)) };
+  assert.equal((await emit(back.socket, "room:join", { roomCode: code })).data.role, "player");
+  await until(() => back.seen.game?.state.pairsBy[host.id] === 1, "a partida continua, com o par");
+  assert.equal((await emit(people[1].socket, "room:join", { roomCode: code })).data.role, "player", "quem saiu volta a jogar");
+  const stranger = await person();
+  assert.equal((await emit(stranger.socket, "room:join", { roomCode: code })).error.code, "MATCH_IN_PROGRESS");
+});
+
+test("quem está sem conexão não é posto à mesa pelo anfitrião", async () => {
+  const { code, host } = await table("forca", 1);
+  const viewer = await person();
+  await emit(viewer.socket, "room:join", { roomCode: code, asSpectator: true });
+  viewer.socket.disconnect();
+  await wait(150);
+  assert.equal((await emit(host.socket, "lobby:promote", { userId: viewer.id })).error.code, "NOT_CONNECTED");
 });
 
 test("clicar duas vezes em iniciar cria uma partida só", async () => {
@@ -224,6 +284,41 @@ test("treino do começo ao fim nos três jogos, sem valer ranking nem medalha", 
   }));
 });
 
+test("treino continua treino se alguém senta no fim, e o ausente não vira oponente", async () => {
+  const { code, host, people } = await table("forca", 1, { rounds: 1 });
+  people[1].socket.disconnect();
+  await until(() => host.seen.lobby.players.some((seat: any) => !seat.connected), "caiu");
+  const { matchId } = (await emit(host.socket, "game:start", { solo: true })).data;
+  // Recarregar a página faz a mesa contar a presença de novo.
+  const again = { ...host, ...track(await app.socket(host.cookie)) };
+  await emit(again.socket, "room:join", { roomCode: code });
+  const viewer = await person();
+  await emit(viewer.socket, "room:join", { roomCode: code });
+
+  const { rooms } = await import("../src/realtime/rooms/RoomManager");
+  const state = rooms.roomOf(host.id)!.match!.state as any;
+  assert.equal((await act(again, { type: "guessWord", word: state.display })).ok, true);
+  await until(() => again.seen.rounds.length === 1, "rodada contada");
+  assert.equal((await emit(viewer.socket, "room:sit")).ok, true);
+  // Encerrar na tela de resultado não anula o que já foi decidido.
+  assert.equal((await emit(again.socket, "match:end")).ok, true);
+  await until(() => again.seen.ended.length === 1, "acabou");
+
+  const [end] = again.seen.ended;
+  assert.deepEqual([end.practice, end.aborted, end.achievements], [true, false, []]);
+  assert.deepEqual(end.standings.map((row: any) => [row.userId, row.isWinner]), [[host.id, false]]);
+  assert.equal((await app.prisma.match.findUniqueOrThrow({ where: { id: matchId } })).status, "PRACTICE");
+});
+
+test("com espectadores desativados, quem é convidado durante o treino senta e joga", async () => {
+  const { code, host } = await table("forca", 0, { allowSpectators: false });
+  await emit(host.socket, "game:start", { solo: true });
+  const guest = await person();
+  assert.equal((await emit(guest.socket, "room:join", { roomCode: code })).data.role, "player");
+  await until(() => host.seen.game.state.correctBy[guest.id] === 0, "entra na rodada");
+  assert.equal(host.seen.game.practice, true, "e a partida continua treino");
+});
+
 test("encerrar duas vezes ao mesmo tempo termina a partida uma vez só", async () => {
   const { host, people } = await table("forca", 1);
   await start(people);
@@ -238,6 +333,7 @@ test("abrir a sala em outra aba avisa a aba antiga, e fechá-la não derruba o j
   const other = track(await app.socket(host.cookie));
   await emit(other.socket, "room:join", { roomCode: code });
   await until(() => host.seen.closed?.reason === "OTHER_TAB", "a aba antiga é avisada");
+  assert.equal((await emit(host.socket, "lobby:ready", { ready: true })).error.code, "OTHER_TAB", "a antiga não manda mais");
   host.socket.disconnect();
   await wait(150);
   assert.equal(other.seen.lobby.players[0].connected, true);

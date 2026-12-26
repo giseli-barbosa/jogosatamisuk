@@ -132,7 +132,8 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
 
   onPresence(state: MemoriaState, seats: PlayerSeat[], now: number): ActionResult<MemoriaState> {
     if (state.finished) return { state };
-    for (const { userId } of seats) {
+    for (const { userId, connected } of seats) {
+      if (!connected) continue;
       for (const counter of [state.pairsBy, state.bonusBy, state.streakBy, state.bestStreak]) counter[userId] ??= 0;
     }
     const current = currentPlayer(state);

@@ -114,7 +114,7 @@ export function registerLobbyHandlers(io: Server, socket: Socket): void {
       connected: false,
       removed: true,
     });
-    if (wasSeated && room.match) matchService.onSeatRemoved(io, room, targetId);
+    if (wasSeated) matchService.onSeatRemoved(io, room);
     ack?.(ok({ kicked: true }));
     rooms.broadcastLobby(io, room);
   });
@@ -127,6 +127,7 @@ export function registerLobbyHandlers(io: Server, socket: Socket): void {
     if (room.hostId !== user.id) return ack?.(fail("HOST_ONLY"));
     const targetId = parsed.data.userId;
     if (!room.isSpectator(targetId)) return ack?.(fail("NOT_SPECTATOR"));
+    if (!room.getSocketId(targetId)) return ack?.(fail("NOT_CONNECTED", "Essa pessoa está sem conexão agora."));
     if (room.seats.size >= room.seatsMax) return ack?.(fail("ROOM_FULL"));
 
     const seat = room.sit(targetId);

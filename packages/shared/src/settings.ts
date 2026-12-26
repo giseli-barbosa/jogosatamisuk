@@ -23,7 +23,10 @@ function toInteger(value: unknown, fallback: number, min: number, max: number): 
   return Math.max(min, Math.min(max, Math.floor(Number.isFinite(parsed) ? parsed : fallback)));
 }
 
-/** Limpa a lista de categorias do Stop: sem vazias nem repetidas. */
+/**
+ * Limpa a lista de categorias do Stop: sem vazias, sem repetidas e sem nomes que todo objeto do
+ * JavaScript já tem ("constructor", "toString"), porque a categoria vira chave de objeto.
+ */
 export function cleanCategories(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -32,7 +35,7 @@ export function cleanCategories(value: unknown): string[] {
     if (typeof item !== "string") continue;
     const name = item.trim().slice(0, CATEGORY_LIMITS.length).trim();
     const key = name.toLowerCase();
-    if (!name || seen.has(key)) continue;
+    if (!name || name in {} || seen.has(key)) continue;
     seen.add(key);
     out.push(name);
   }
@@ -40,27 +43,32 @@ export function cleanCategories(value: unknown): string[] {
 }
 
 /**
- * A configuração completa e válida de uma sala. Só saem as regras que o jogo tem;
- * o que falta ou não faz sentido vira o padrão.
+ * A configuração completa e válida de uma sala. Só saem as regras que o jogo tem.
+ * O que falta ou não faz sentido fica como em `current`, ou no padrão do jogo.
  */
-export function normalizeSettings(gameSlug: GameSlug, raw: Record<string, unknown>): RoomSettings {
+export function normalizeSettings(
+  gameSlug: GameSlug,
+  raw: Record<string, unknown>,
+  current?: RoomSettings
+): RoomSettings {
   const { defaults, maxPlayers } = GAME_META[gameSlug];
+  const base: Record<string, unknown> = { allowSpectators: true, seatsMax: maxPlayers, ...defaults, ...current };
   const settings: RoomSettings = {
-    allowSpectators: typeof raw.allowSpectators === "boolean" ? raw.allowSpectators : true,
-    seatsMax: toInteger(raw.seatsMax, maxPlayers, MIN_SEATS, maxPlayers),
+    allowSpectators: typeof raw.allowSpectators === "boolean" ? raw.allowSpectators : base.allowSpectators === true,
+    seatsMax: toInteger(raw.seatsMax, Number(base.seatsMax), MIN_SEATS, maxPlayers),
   };
   if ("difficulty" in defaults) {
-    settings.difficulty = normalizeDifficulty(raw.difficulty, normalizeDifficulty(defaults.difficulty, "MEDIA"));
+    settings.difficulty = normalizeDifficulty(raw.difficulty, normalizeDifficulty(base.difficulty, "MEDIA"));
   }
   if ("categories" in defaults) {
     const list = cleanCategories(raw.categories).slice(0, CATEGORY_LIMITS.max);
-    settings.categories = list.length >= CATEGORY_LIMITS.min ? list : STOP_DEFAULT_CATEGORIES.slice();
+    settings.categories = list.length >= CATEGORY_LIMITS.min ? list : (current?.categories as string[]) ?? STOP_DEFAULT_CATEGORIES.slice();
   }
   for (const key of Object.keys(SETTING_RANGES) as NumericSetting[]) {
     if (!(key in defaults)) continue;
     const [min, max] = SETTING_RANGES[key];
     const limit = key === "minAnswers" ? (settings.categories as string[]).length : max;
-    settings[key] = toInteger(raw[key], Number(defaults[key]), min, limit);
+    settings[key] = toInteger(raw[key], Number(base[key]), min, limit);
   }
   return settings;
 }

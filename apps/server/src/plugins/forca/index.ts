@@ -189,7 +189,7 @@ class ForcaPlugin implements GamePlugin<ForcaState> {
 
   onPresence(state: ForcaState, seats: PlayerSeat[], now: number): ActionResult<ForcaState> {
     if (state.finished) return { state };
-    for (const seat of seats) state.correctBy[seat.userId] ??= 0;
+    for (const seat of seats) if (seat.connected) state.correctBy[seat.userId] ??= 0;
     syncTurns(this.ctx, state, seats, now);
     return { state };
   }

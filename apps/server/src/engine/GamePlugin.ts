@@ -45,7 +45,10 @@ export interface GamePlugin<S = unknown> {
 
   onTimer?(state: S, timerId: string, now: number): ActionResult<S>;
 
-  /** Alguém sentou, saiu, caiu ou voltou. `seats` traz quem está na mesa agora. */
+  /**
+   * Alguém sentou, saiu, caiu ou voltou. `seats` traz quem está na mesa agora, inclusive quem está
+   * sem conexão: só entra no placar da rodada quem aparecer conectado.
+   */
   onPresence?(state: S, seats: PlayerSeat[], now: number): ActionResult<S>;
 
   publicState(state: S, forUserId: string): unknown;

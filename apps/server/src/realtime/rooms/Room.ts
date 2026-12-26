@@ -29,8 +29,12 @@ export interface MatchRuntime {
   totals: Record<string, number>;
   /** Nome de quem jogou, inclusive de quem já saiu da mesa. */
   names: Record<string, string>;
+  /** Uma pessoa só começou a partida. Não muda, mesmo que alguém sente depois. */
+  practice: boolean;
   /** Os pontos da rodada atual já estão em `totals`. */
   roundCounted: boolean;
+  /** A última rodada já foi contada: encerrar agora não anula o resultado. */
+  decided: boolean;
   /** Encerramento em andamento, para a partida não terminar duas vezes. */
   closing?: Promise<void>;
   plugin?: unknown;
@@ -266,7 +270,7 @@ export class Room {
   }
 
   setSettings(partial: Record<string, unknown>): boolean {
-    const next = normalizeSettings(this.gameSlug, Object.assign({}, this.settings, partial));
+    const next = normalizeSettings(this.gameSlug, Object.assign({}, this.settings, partial), this.settings);
     if (next.seatsMax < Math.max(MIN_SEATS, this.seats.size)) return false;
     this.settings = next;
     return true;

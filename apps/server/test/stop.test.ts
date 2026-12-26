@@ -5,6 +5,8 @@ import stop, {
   STOP_FLUSH_GRACE_MS, STOP_IDLE_MS, STOP_REVIEW_EXTRA_MS, STOP_VOTE_MS, type StopState,
 } from "../src/plugins/stop";
 
+import { AWAY_MS } from "../src/engine/turns";
+
 const timers = new Map<string, number>();
 const ctx = {
   rng: { int: () => 0 },
@@ -200,8 +202,10 @@ test("a revisão acaba quando todos dão Pronto, e contestar desfaz os Pronto", 
   assert.deepEqual(state.done, []);
   act(state, "a", { type: "reviewDone" });
   act(state, "b", { type: "reviewDone" });
-  const last = stop.onPresence!(state, [seat("a"), seat("b"), seat("c", false)], T0);
-  assert.equal(last.roundOver, true, "quem caiu não segura a revisão");
+  assert.equal(stop.onPresence!(state, [seat("a"), seat("b"), seat("c", false)], T0).roundOver, undefined, "recarregar não encerra");
+  assert.equal(timers.get("away"), AWAY_MS);
+  const last = stop.onTimer!(state, "away", T0 + AWAY_MS);
+  assert.equal(last.roundOver, true, "quem não volta não segura a revisão");
   assert.deepEqual(view(state, "a").breakdown, { a: {}, b: { Nome: 10 }, c: { Nome: 10 } });
 });
 
@@ -212,6 +216,15 @@ test("todos entregaram: considera só quem ficou na mesa", () => {
   stop.onPresence!(state, [seat("a"), seat("b"), seat("c", false)], T0);
   assert.equal(state.phase, "ANSWERING", "quem caiu ainda pode voltar");
   stop.onPresence!(state, [seat("a"), seat("b")], T0);
+  assert.equal(state.phase, "REVIEW");
+});
+
+test("quem está fora desde antes da rodada não entra nela nem segura os outros", () => {
+  const state = newRound(["a", "b"]);
+  stop.onPresence!(state, [seat("a"), seat("b"), seat("z", false)], T0);
+  assert.deepEqual(state.players, ["a", "b"]);
+  act(state, "a", { type: "submitAnswers", answers: {}, lock: true });
+  act(state, "b", { type: "submitAnswers", answers: {}, lock: true });
   assert.equal(state.phase, "REVIEW");
 });
 

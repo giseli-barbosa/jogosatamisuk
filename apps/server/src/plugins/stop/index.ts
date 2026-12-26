@@ -13,6 +13,7 @@ import type {
   GamePlugin,
   RoundResult,
 } from "../../engine/GamePlugin";
+import { AWAY_MS } from "../../engine/turns";
 
 /** Voto sobre uma palavra dentro de uma categoria. `word` vem normalizada. */
 export interface StopVote {
@@ -46,6 +47,8 @@ export interface StopState {
   done: string[];
   seated: string[];
   online: string[];
+  /** Até quando a revisão espera por quem caiu durante ela. */
+  awayUntil: Record<string, number>;
   /** Guardados aqui para continuar mostrando as palavras de quem saiu. */
   names: Record<string, string>;
   roundIndex: number;
@@ -196,6 +199,7 @@ class StopPlugin implements GamePlugin<StopState> {
       done: [],
       seated: players.slice(),
       online: players.slice(),
+      awayUntil: {},
       names: Object.fromEntries(seats.map((seat) => [seat.userId, seat.displayName])),
       roundIndex,
       finished: false,
@@ -250,7 +254,9 @@ class StopPlugin implements GamePlugin<StopState> {
       }
       return { state };
     }
-    const voting = state.voters.filter((id) => state.online.includes(id));
+    const voting = state.voters.filter(
+      (id) => state.online.includes(id) || (state.seated.includes(id) && now < (state.awayUntil[id] ?? 0))
+    );
     if (voting.length === 0 || !voting.every((id) => state.done.includes(id))) return { state };
     this.finish(state);
     return { state, roundOver: true };
@@ -345,6 +351,7 @@ class StopPlugin implements GamePlugin<StopState> {
       if (state.phase === "ANSWERING") state.stopReleased = true;
       return { state };
     }
+    if (timerId === "away") return this.advance(state, now);
     if (timerId === "review") {
       this.finish(state);
       return { state, roundOver: true };
@@ -362,13 +369,22 @@ class StopPlugin implements GamePlugin<StopState> {
 
   onPresence(state: StopState, seats: PlayerSeat[], now: number): ActionResult<StopState> {
     if (state.finished) return { state };
-    state.seated = seats.map((seat) => seat.userId);
+    const wasOnline = state.online;
     state.online = seats.filter((seat) => seat.connected).map((seat) => seat.userId);
     for (const seat of seats) {
+      if (!seat.connected && !state.players.includes(seat.userId)) continue;
       state.names[seat.userId] = seat.displayName;
       if (state.players.includes(seat.userId)) continue;
       state.players.push(seat.userId);
       state.answers[seat.userId] = {};
+    }
+    // Quem está fora desde antes da rodada não segura os outros.
+    state.seated = seats.map((seat) => seat.userId).filter((id) => state.players.includes(id));
+    if (state.phase === "REVIEW") {
+      // Recarregar a página não pode custar a chance de contestar.
+      const dropped = state.voters.filter((id) => wasOnline.includes(id) && !state.online.includes(id));
+      for (const id of dropped) state.awayUntil[id] = now + AWAY_MS;
+      if (dropped.length > 0) this.ctx?.setTimer(AWAY_MS, "away");
     }
     return this.advance(state, now);
   }
