@@ -21,6 +21,8 @@ docker compose up -d --build
 ```
 
 O servidor aplica as migrações do banco ao subir. Elas só acrescentam colunas e tabelas.
+Ao subir, e depois uma vez por dia, ele também apaga as contas que nunca confirmaram o e-mail nem
+entraram em 7 dias. O log mostra só a quantidade; para reaver alguma, é preciso o backup.
 
 ## Conferir depois
 
@@ -45,6 +47,10 @@ ainda está no lugar:
 ```bash
 docker compose run --rm --no-deps backend node -e "const {PrismaClient}=require('@prisma/client'); const db=new PrismaClient(); db.user.updateMany({where:{mustVerifyEmail:true},data:{isActive:false}}).then((r)=>console.log('desativadas:',r.count))"
 ```
+
+Uma versão **sem a aba "Registro"** ignora a chave "Cadastro só com convite": o cadastro volta a ficar
+aberto para todos. Ela também não grava ações no registro nem mostra o motivo da desativação. Nada
+disso se perde: volta a valer quando você atualizar de novo.
 
 Depois troque as imagens:
 

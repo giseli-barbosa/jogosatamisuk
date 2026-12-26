@@ -86,6 +86,9 @@ Avaliação e próximos passos: [docs/AVALIACAO.md](docs/AVALIACAO.md).
   só assistir. Quem não tem conta entra ou se cadastra e volta para a sala.
 - **Painel** (`/admin`): contas com papel de administrador. `ADMIN_NAME` com
   `ADMIN_PIN` entra sempre, e essa conta não pode ser rebaixada nem desativada.
+  A aba "Registro" mostra o que cada administrador fez.
+- **Cadastro só com convite:** chave na aba "Convites" do painel, desligada por padrão. Ligada, só
+  cria conta quem tem convite de acesso ou o link de uma sala aberta.
 - **E-mails** (confirmação e nova senha): configuração e regras em
   [docs/EMAIL.md](docs/EMAIL.md). Em desenvolvimento, os links aparecem no log do servidor.
 - **Próximos passos do painel:** [docs/PROPOSTA-ADMIN.md](docs/PROPOSTA-ADMIN.md).

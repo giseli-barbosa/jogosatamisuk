@@ -63,7 +63,7 @@ Fontes: [envio](https://resend.com/docs/api-reference/emails/send-email),
 - Se o e-mail do cadastro ou da troca no Perfil já é de outra conta, a tela responde igual e o dono
   recebe um aviso no lugar do link.
 - Conta que nunca confirmou nem entrou libera o nome e o e-mail quando o link vence: o próximo
-  cadastro igual a substitui.
+  cadastro igual a substitui. Depois de 7 dias, o servidor a apaga.
 - Contas de antes desta mudança, inclusive as de nome e PIN, continuam entrando.
 - Trocar o e-mail no Perfil só vale depois de confirmar no endereço novo.
 - **Sem `RESEND_API_KEY` em produção**, contas novas entram sem confirmar, para ninguém ficar trancado
