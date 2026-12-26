@@ -95,19 +95,19 @@ export default function SalaoPage() {
               <ul className="mt-3 space-y-1 text-xs text-felt-500">
                 {slug === "forca" && (
                   <>
-                    <li>Palavra secreta sorteada no servidor</li>
-                    <li>Turnos com tempo e erros limitados</li>
+                    <li>Cinco níveis, até palavras raras</li>
+                    <li>Dica no meio e explicação no fim</li>
                   </>
                 )}
                 {slug === "stop" && (
                   <>
                     <li>Letra sorteada e categorias</li>
-                    <li>Revisão com desafio por maioria</li>
+                    <li>Contestação de palavras por votação</li>
                   </>
                 )}
                 {slug === "memoria" && (
                   <>
-                    <li>Pares escondidos no centro da mesa</li>
+                    <li>Cinco níveis, até cartas quase iguais</li>
                     <li>Bônus por pares consecutivos</li>
                   </>
                 )}

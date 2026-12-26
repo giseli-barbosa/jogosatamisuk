@@ -14,8 +14,10 @@ Gamão dos Mestres (subdomínio ainda por confirmar em definitivo).
 
 - **Stop** (adedonha) — prioridade número um: primeiro jogo a ficar completo e
   testável de ponta a ponta.
-- **Forca**
-- **Memória**
+- **Forca** — cinco níveis de palavras, com tema, dica e explicação.
+- **Memória** — cinco níveis, de objetos bem diferentes a cartas quase iguais.
+
+Regras dos níveis e da votação do Stop: [docs/NIVEIS-E-VOTACAO.md](docs/NIVEIS-E-VOTACAO.md).
 
 Com salas, lobby, espectadores, temas visuais por sala, reações, ranking,
 histórico e conquistas.
@@ -67,7 +69,7 @@ Se o seu banco local foi criado antes com `db:push`, marque a migração inicial
 uma única vez antes do `db:deploy`:
 `cd apps/server && npx prisma migrate resolve --applied 0_init`.
 
-Verificações: `npm test` (Stop, contas, salas e painel, num banco temporário), `npm run typecheck:shared`,
+Verificações: `npm test` (os três jogos, contas, salas e painel, num banco temporário), `npm run typecheck:shared`,
 `typecheck:server`, `typecheck:web` e `npm run smoke` (com os serviços a
 correr; o PIN do admin vai na variável `ADMIN_PIN`).
 

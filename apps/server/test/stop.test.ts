@@ -1,17 +1,40 @@
 // apps/server/test/stop.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import stop, { STOP_FLUSH_GRACE_MS, type StopState } from "../src/plugins/stop";
+import stop, {
+  STOP_FLUSH_GRACE_MS, STOP_IDLE_MS, STOP_REVIEW_EXTRA_MS, STOP_VOTE_MS, type StopState,
+} from "../src/plugins/stop";
 
-const ctx = { rng: { int: () => 0 }, setTimer: () => {}, clearTimer: () => {} };
+const timers = new Map<string, number>();
+const ctx = {
+  rng: { int: () => 0 },
+  setTimer: (ms: number, id: string) => void timers.set(id, ms),
+  clearTimer: (id: string) => void timers.delete(id),
+};
 const T0 = 1_000_000;
 
-function newRound(players: string[], categories = ["Nome", "Cidade"]): StopState {
-  const seats = players.map((userId) => ({
-    userId, displayName: userId, avatarId: "pawn-01", ready: true, connected: true, score: 0,
-  }));
-  return stop.init(ctx, seats, { categories }, 1, T0);
+const seat = (userId: string, connected = true) => ({
+  userId, displayName: userId, avatarId: "pawn-01", ready: true, connected, score: 0,
+});
+
+function newRound(players: string[], categories = ["Nome", "Cidade"], minAnswers = 0): StopState {
+  timers.clear();
+  return stop.init(ctx, players.map((id) => seat(id)), { categories, minAnswers, reviewSeconds: 30 }, 1, T0);
 }
+
+/** Rodada já na revisão, com uma resposta em "Nome" por jogador. */
+function inReview(answers: Record<string, string>): StopState {
+  const state = newRound(Object.keys(answers));
+  for (const [id, Nome] of Object.entries(answers)) act(state, id, { type: "submitAnswers", answers: { Nome } });
+  stop.onTimer!(state, "round", T0);
+  return state;
+}
+
+const contest = (state: StopState, by: string, targetUserId: string, at = T0 + 1000) =>
+  act(state, by, { type: "challenge", targetUserId, category: "Nome" }, at);
+const vote = (state: StopState, by: string, targetUserId: string, valid: boolean) =>
+  act(state, by, { type: "vote", targetUserId, category: "Nome", valid });
+const view = (state: StopState, userId: string) => stop.publicState(state, userId) as any;
 
 function act(state: StopState, by: string, action: { type: string; [key: string]: unknown }, at = T0 + 1000) {
   return stop.applyAction(state, action, by, at);
@@ -62,4 +85,138 @@ test("quem já entregou não muda a resposta na janela", () => {
   act(state, "b", { type: "callStop" });
   act(state, "a", { type: "submitAnswers", answers: { Nome: "Alice" } });
   assert.equal(state.answers.a.Nome, "Ana");
+});
+
+test("STOP só vale com o mínimo de respostas, contando o que veio junto com o pedido", () => {
+  const state = newRound(["a", "b"], ["Nome", "Cidade", "Cor"], 2);
+  act(state, "a", { type: "submitAnswers", answers: { Nome: "Ana", Cidade: "   " } });
+  assert.equal(act(state, "a", { type: "callStop" }).error, "TOO_FEW_ANSWERS");
+  assert.equal(state.phase, "ANSWERING");
+  assert.equal(act(state, "a", { type: "callStop", answers: { Cidade: "Aracaju" } }).error, undefined);
+  assert.equal(state.phase, "REVIEW");
+  assert.equal(state.answers.a.Cidade, "Aracaju");
+});
+
+test("o mínimo nunca passa do número de categorias", () => {
+  assert.equal(newRound(["a", "b"], ["Nome", "Cidade"], 9).minAnswers, 2);
+  assert.equal(newRound(["a", "b"], ["Nome", "Cidade"], -3).stopReleased, true);
+});
+
+test("sem ninguém escrever, o STOP é liberado para todos até o fim da rodada", () => {
+  const state = newRound(["a", "b"], ["Nome", "Cidade"], 2);
+  assert.equal(timers.get("idle"), STOP_IDLE_MS);
+  timers.delete("idle");
+  act(state, "a", { type: "submitAnswers", answers: { Nome: "Ana" } });
+  assert.equal(timers.get("idle"), STOP_IDLE_MS, "escrever recomeça a contagem");
+  timers.delete("idle");
+  act(state, "a", { type: "submitAnswers", answers: { Nome: " Ana " } });
+  assert.equal(timers.has("idle"), false, "reenviar o mesmo texto não conta");
+
+  stop.onTimer!(state, "idle", T0 + STOP_IDLE_MS);
+  assert.equal(view(state, "b").stopReleased, true);
+  act(state, "a", { type: "submitAnswers", answers: { Nome: "Alice" } });
+  assert.equal(timers.has("idle"), false, "não volta a exigir o mínimo");
+  assert.equal(act(state, "b", { type: "callStop" }).error, undefined);
+});
+
+test("quem entregou não muda respostas, mas pode apertar STOP", () => {
+  const state = newRound(["a", "b"], ["Nome", "Cidade"], 1);
+  act(state, "a", { type: "submitAnswers", answers: { Nome: "Ana" }, lock: true });
+  assert.equal(act(state, "a", { type: "callStop", answers: { Nome: "Alice" } }).error, undefined);
+  assert.equal(state.answers.a.Nome, "Ana");
+  assert.equal(state.stopCalledBy, "a");
+});
+
+test("com 5 jogadores decide quem vota: 2 contra e nenhum a favor derrubam", () => {
+  const state = inReview({ a: "Xuxu", b: "Bia", c: "Caio", d: "Davi", e: "Eva" });
+  contest(state, "b", "a");
+  assert.deepEqual(
+    view(state, "c").contests.map(({ against, favor, missing, annulled, myVote }: any) => [against, favor, missing, annulled, myVote]),
+    [[1, 0, 1, false, null]]
+  );
+  vote(state, "c", "a", false);
+  assert.equal(view(state, "c").contests[0].annulled, true);
+  vote(state, "d", "a", true);
+  assert.equal(view(state, "a").contests[0].annulled, true, "2 a 1 ainda derruba");
+  vote(state, "e", "a", true);
+  assert.equal(finish(state).points.a, 10, "empate mantém a palavra");
+});
+
+test("o voto pode mudar, e sem nenhum contra a contestação é retirada", () => {
+  const state = inReview({ a: "Ana", b: "Bia", c: "Caio" });
+  assert.equal(vote(state, "b", "a", false).error, undefined);
+  assert.equal(vote(state, "b", "a", true).error, undefined);
+  assert.deepEqual(view(state, "c").contests, []);
+  assert.equal(vote(state, "c", "a", true).error, "INVALID_ACTION", "não há contestação para votar");
+});
+
+test("a palavra igual cai ou fica para os dois, e quem a escreveu não pode contestar", () => {
+  const state = inReview({ a: "Xuxu", b: "xuxú", c: "Caio", d: "Davi" });
+  assert.equal(contest(state, "b", "a").error, "INVALID_ACTION");
+  assert.equal(contest(state, "a", "a").error, "INVALID_ACTION");
+  contest(state, "c", "a");
+  assert.equal(view(state, "d").contests[0].favor, 1, "o segundo autor defende a palavra");
+  assert.equal(view(state, "d").contests[0].annulled, false);
+  vote(state, "d", "b", false);
+  assert.deepEqual(finish(state).points, { a: 0, b: 0, c: 10, d: 10 });
+});
+
+test("só vota quem estava na mesa no início da revisão e está conectado", () => {
+  const state = inReview({ a: "Ana", b: "Bia", c: "Caio" });
+  contest(state, "b", "a");
+  assert.equal(view(state, "b").contests[0].annulled, false);
+  stop.onPresence!(state, [seat("a"), seat("b"), seat("c", false)], T0);
+  assert.equal(view(state, "b").contests[0].annulled, true, "com um só votante, um voto basta");
+  stop.onPresence!(state, [seat("a"), seat("b"), seat("c"), seat("d")], T0);
+  assert.equal(view(state, "b").contests[0].annulled, false, "quem volta conta de novo");
+  assert.equal(vote(state, "d", "a", false).error, "INVALID_ACTION", "quem sentou agora não vota");
+
+  stop.onPresence!(state, [seat("a"), seat("c")], T0);
+  assert.deepEqual(view(state, "c").contests, [], "o voto de quem saiu não conta");
+  assert.equal(view(state, "c").names.b, "b");
+  assert.equal(finish(state).points.b, 10, "e a palavra de quem saiu continua valendo");
+});
+
+test("contestação no fim garante tempo para votar, até o teto", () => {
+  const state = inReview({ a: "Ana", b: "Bia", c: "Caio" });
+  const end = state.reviewDeadlineAt;
+  contest(state, "b", "a", end - 20_000);
+  assert.equal(state.reviewDeadlineAt, end, "havia tempo");
+  contest(state, "b", "c", end - 2_000);
+  assert.equal(state.reviewDeadlineAt, end - 2_000 + STOP_VOTE_MS);
+  assert.equal(timers.get("review"), STOP_VOTE_MS);
+
+  const limit = end + STOP_REVIEW_EXTRA_MS;
+  state.reviewDeadlineAt = limit;
+  assert.equal(contest(state, "a", "b", limit - STOP_VOTE_MS + 1).error, "TOO_LATE");
+  assert.equal(contest(state, "a", "b", limit - STOP_VOTE_MS).error, undefined);
+  assert.equal(state.reviewDeadlineAt, limit);
+});
+
+test("a revisão acaba quando todos dão Pronto, e contestar desfaz os Pronto", () => {
+  const state = inReview({ a: "Ana", b: "Bia", c: "Caio" });
+  act(state, "a", { type: "reviewDone" });
+  contest(state, "b", "a");
+  assert.deepEqual(state.done, []);
+  act(state, "a", { type: "reviewDone" });
+  act(state, "b", { type: "reviewDone" });
+  const last = stop.onPresence!(state, [seat("a"), seat("b"), seat("c", false)], T0);
+  assert.equal(last.roundOver, true, "quem caiu não segura a revisão");
+  assert.deepEqual(view(state, "a").breakdown, { a: {}, b: { Nome: 10 }, c: { Nome: 10 } });
+});
+
+test("todos entregaram: considera só quem ficou na mesa", () => {
+  const state = newRound(["a", "b", "c"]);
+  act(state, "a", { type: "submitAnswers", answers: {}, lock: true });
+  act(state, "b", { type: "submitAnswers", answers: {}, lock: true });
+  stop.onPresence!(state, [seat("a"), seat("b"), seat("c", false)], T0);
+  assert.equal(state.phase, "ANSWERING", "quem caiu ainda pode voltar");
+  stop.onPresence!(state, [seat("a"), seat("b")], T0);
+  assert.equal(state.phase, "REVIEW");
+});
+
+test("durante o preenchimento ninguém recebe as respostas dos outros", () => {
+  const state = newRound(["a", "b"]);
+  act(state, "a", { type: "submitAnswers", answers: { Nome: "Ana" } });
+  assert.equal(JSON.stringify(view(state, "b")).includes("Ana"), false);
 });

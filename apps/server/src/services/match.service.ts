@@ -19,8 +19,8 @@ export interface StandingRow {
   isWinner: boolean;
 }
 
-const ROUND_GAP_MS = 6000;
-const MATCH_END_DELAY_MS = 4000;
+// Tempo para ler o resultado antes da próxima rodada ou do fim da partida.
+const RESULT_MS = 9000;
 
 const ok = <T>(data: T) => ({ ok: true as const, data });
 const fail = (code: string, message = "") => ({ ok: false as const, error: { code, message } });
@@ -312,15 +312,15 @@ class MatchService {
         detail: result.detail ?? {},
       })),
       totals,
-      nextRound: isLast ? null : { index: match.roundIndex + 1, startsAt: Date.now() + ROUND_GAP_MS },
+      nextRound: isLast ? null : { index: match.roundIndex + 1, startsAt: Date.now() + RESULT_MS },
     });
 
     if (isLast) {
-      this.schedule(room, "match-end", MATCH_END_DELAY_MS, () => {
+      this.schedule(room, "match-end", RESULT_MS, () => {
         if (room.match && room.match.matchId === matchId) void this.endMatch(io, room, "FINISHED");
       });
     } else {
-      this.schedule(room, "round-gap", ROUND_GAP_MS, () => {
+      this.schedule(room, "round-gap", RESULT_MS, () => {
         if (room.match && room.match.matchId === matchId) this.startRound(io, room);
       });
     }
@@ -407,6 +407,18 @@ class MatchService {
     this.emitLobby(io, room);
   }
 
+  /** Avisa o jogo de quem está na mesa e conectado. */
+  syncPresence(io: Server, room: Room): void {
+    const match = room.match;
+    const plugin = this.pluginOf(room);
+    if (!match || !plugin || room.phase !== "PLAYING" || !plugin.onPresence) return;
+    const result = plugin.onPresence(match.state, Array.from(room.seats.values()).map(toPublicSeat), Date.now());
+    match.state = result.state;
+    room.version += 1;
+    this.emitState(io, room, S2C.GAME_STATE);
+    if (result.roundOver) void this.endRound(io, room);
+  }
+
   onSeatRemoved(io: Server, room: Room, userId: string): void {
     const match = room.match;
     if (!match) return;
@@ -414,6 +426,7 @@ class MatchService {
       void this.endMatch(io, room, "ABORTED");
       return;
     }
+    this.syncPresence(io, room);
     const state = match.state as unknown as AnyState;
     if (!state || !Array.isArray(state.turnOrder)) return;
     const index = state.turnOrder.indexOf(userId);
@@ -460,10 +473,7 @@ class MatchService {
         state.correctBy[userId] = 0;
       }
     }
-    if (state && state.game === "stop" && Array.isArray(state.players) && !state.players.includes(userId)) {
-      state.players.push(userId);
-      if (!state.answers[userId]) state.answers[userId] = {};
-    }
+    this.syncPresence(io, room);
     room.version += 1;
     this.emitState(io, room, S2C.GAME_STATE);
   }

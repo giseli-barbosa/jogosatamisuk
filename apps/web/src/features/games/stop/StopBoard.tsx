@@ -3,7 +3,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
+import { STOP_IDLE_SECONDS } from "@jogos/shared";
 import { CountdownRing } from "@/components/ui/CountdownRing";
+import { StopReview } from "./StopReview";
 
 export interface StopBoardProps {
   state: any;
@@ -14,6 +16,8 @@ export interface StopBoardProps {
 
 function messageFor(code: string): string {
   if (code === "ROUND_EXPIRED") return "O tempo acabou.";
+  if (code === "TOO_FEW_ANSWERS") return "Preencha mais respostas antes de dizer STOP.";
+  if (code === "TOO_LATE") return "Não dá mais tempo de votar nesta rodada.";
   if (code === "INVALID_ACTION") return "Ação inválida neste momento.";
   if (code === "NOT_SEATED") return "Espectadores não preenchem respostas.";
   if (code === "RATE_LIMITED") return "Calma, você está indo rápido demais.";
@@ -29,15 +33,15 @@ export function StopBoard({ state, me, send, players }: StopBoardProps) {
 
   const phase = state.phase === "REVIEW" ? "REVIEW" : "ANSWERING";
   const categories = Array.isArray(state.categories) ? state.categories : [];
-  const answers = state.answers && typeof state.answers === "object" ? state.answers : {};
-  const votes = state.votes && typeof state.votes === "object" ? state.votes : {};
-  const myVotes = Array.isArray(state.myVotes) ? state.myVotes : [];
   const submitted = Array.isArray(state.submitted) ? state.submitted : [];
   const locked = Array.isArray(state.locked) ? state.locked : [];
   const finished = state.finished === true;
   const canPlay = Array.isArray(players) && me !== null && players.some((p) => p.userId === me);
   const lockedMe = me !== null && locked.includes(me);
   const submittedMe = me !== null && submitted.includes(me);
+  const filled = categories.filter((category: string) => (draft[category] ?? "").trim().length > 0).length;
+  const missing = state.stopReleased === true ? 0 : Math.max(0, Number(state.minAnswers ?? 0) - filled);
+  const canStop = canPlay && !finished && missing === 0;
   const deadline = phase === "ANSWERING" ? Number(state.deadlineAt ?? 0) : Number(state.reviewDeadlineAt ?? 0);
 
   useEffect(() => {
@@ -116,7 +120,9 @@ export function StopBoard({ state, me, send, players }: StopBoardProps) {
           {String(state.letter ?? "")}
         </motion.div>
         <div className="flex items-center gap-2">
-          <CountdownRing secs={remaining} total={phase === "ANSWERING" ? Number(state.roundSeconds ?? 90) : Number(state.reviewSeconds ?? 30)} size={38} />
+          {!finished && (
+            <CountdownRing secs={remaining} total={phase === "ANSWERING" ? Number(state.roundSeconds ?? 90) : Number(state.reviewSeconds ?? 30)} size={38} />
+          )}
           <div className="text-right text-sm text-[color:var(--color-paper)]">
             <p className="font-semibold">Rodada {Number(state.roundIndex ?? 1)}</p>
             <p>
@@ -157,9 +163,10 @@ export function StopBoard({ state, me, send, players }: StopBoardProps) {
           <div className="flex flex-wrap items-center gap-3">
             <motion.button
               type="button"
-              whileTap={!finished && canPlay && !lockedMe ? { scale: 0.9 } : undefined}
-              disabled={finished || !canPlay || lockedMe}
-              onClick={() => act({ type: "callStop" })}
+              whileTap={canStop ? { scale: 0.9 } : undefined}
+              disabled={!canStop}
+              aria-describedby="stop-regra"
+              onClick={() => act({ type: "callStop", answers: draft })}
               className="rounded-xl bg-[color:var(--color-brass-500)] px-5 py-3 font-display text-xl font-black text-[color:var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               STOP!
@@ -176,64 +183,22 @@ export function StopBoard({ state, me, send, players }: StopBoardProps) {
               {lockedMe ? "Respostas travadas" : submittedMe ? "Rascunho enviado" : "Salvando rascunho automaticamente"}
             </span>
           </div>
+          <p id="stop-regra" aria-live="polite" className="text-sm text-[color:var(--color-paper)]">
+            {state.stopReleased === true && Number(state.minAnswers ?? 0) > 0 ? (
+              <b>Ninguém escreveu por {STOP_IDLE_SECONDS} segundos: STOP liberado para todos.</b>
+            ) : missing > 0 ? (
+              <>
+                <b>{missing === 1 ? "Falta 1 resposta" : "Faltam " + missing + " respostas"}</b> para poder dizer STOP.
+                Se ninguém escrever por {STOP_IDLE_SECONDS} segundos, ele é liberado.
+              </>
+            ) : (
+              "STOP liberado para você."
+            )}
+          </p>
         </>
       )}
 
-      {phase === "REVIEW" && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="text-xs text-[color:var(--color-paper)] opacity-75">
-                <th className="p-1">Categoria</th>
-                {Array.isArray(players) &&
-                  players.map((p) => (
-                    <th key={p.userId} className="p-1">
-                      {p.displayName}
-                    </th>
-                  ))}
-              </tr>
-            </thead>
-            <tbody>
-              {categories.map((category: string) => (
-                <tr key={category} className="border-t border-[color:var(--color-brass-500)]/20">
-                  <td className="p-1 font-semibold text-[color:var(--color-paper)]">{category}</td>
-                  {Array.isArray(players) &&
-                    players.map((p) => {
-                      const cell = answers[p.userId] ? String(answers[p.userId][category] ?? "") : "";
-                      const voteKey = p.userId + "|" + category;
-                      const voteCount = Number(votes[voteKey] ?? 0);
-                      const iVoted = myVotes.some((v: any) => v.target === p.userId && v.cat === category);
-                      const challengeable = cell.length > 0 && p.userId !== me && !finished;
-                      return (
-                        <td key={p.userId} className="p-1 text-[color:var(--color-paper)]">
-                          {cell.length > 0 ? cell : <span className="opacity-50">—</span>}
-                          {challengeable && (
-                            <button
-                              type="button"
-                              onClick={() => act({ type: "challenge", targetUserId: p.userId, category })}
-                              aria-label={"Contestar resposta de " + p.displayName + " em " + category}
-                              className={
-                                "ml-2 rounded px-1.5 py-0.5 text-xs font-bold " +
-                                (iVoted
-                                  ? "bg-[color:var(--color-brass-500)] text-[color:var(--color-ink)]"
-                                  : "bg-[color:var(--color-felt-700)] text-[color:var(--color-brass-300)]")
-                              }
-                            >
-                              ✗ {voteCount}
-                            </button>
-                          )}
-                        </td>
-                      );
-                    })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="mt-2 text-xs text-[color:var(--color-paper)] opacity-75">
-            Maioria simples invalida a resposta. Pontuação: 10 única válida, 5 repetida, 0 vazia ou invalidada.
-          </p>
-        </div>
-      )}
+      {phase === "REVIEW" && <StopReview state={state} me={me} act={act} />}
     </div>
   );
 }

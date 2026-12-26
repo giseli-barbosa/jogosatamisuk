@@ -71,3 +71,33 @@ test("trocar o nome aparece na sala sem reconectar", async () => {
   await app.post("/me/profile", { displayName: "Sarita" }, host.cookie);
   assert.equal((await updated).players[0].displayName, "Sarita");
 });
+
+test("no Stop, quem cai deixa de contar na votação e volta a contar ao reconectar", async () => {
+  const { socket: ana, host, code } = await openRoom("Tina", { categories: ["Nome", "Cor"], minAnswers: 1 });
+  const bia = await app.socket((await app.account("Ugo")).cookie);
+  const third = await app.account("Vera");
+  const caio = await app.socket(third.cookie);
+  let state: any;
+  ana.on("game:state", (payload) => { state = payload.state; });
+  const waitFor = async (check: () => boolean, what: string) => {
+    for (let i = 0; i < 100 && !(state && check()); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(state && check(), what);
+  };
+  for (const socket of [bia, caio]) await emit(socket, "room:join", { roomCode: code });
+  for (const socket of [ana, bia, caio]) await emit(socket, "lobby:ready", { ready: true });
+  assert.equal((await emit(ana, "game:start")).ok, true);
+
+  const early = await emit(ana, "game:action", { action: { type: "callStop" } });
+  assert.equal(early.error.code, "TOO_FEW_ANSWERS");
+  assert.equal((await emit(ana, "game:action", { action: { type: "callStop", answers: { Nome: "Xis" } } })).ok, true);
+  const contest = { type: "challenge", targetUserId: host.id, category: "Nome" };
+  assert.equal((await emit(bia, "game:action", { action: contest })).ok, true);
+  await waitFor(() => state.contests?.[0]?.annulled === false, "com 3 na mesa, um voto não basta");
+
+  caio.disconnect();
+  await waitFor(() => state.contests[0].annulled === true, "só um votante conectado: um voto basta");
+  const back = await app.socket(third.cookie);
+  assert.equal((await emit(back, "room:join", { roomCode: code })).data.role, "player");
+  await waitFor(() => state.contests[0].annulled === false, "quem volta conta de novo");
+  assert.equal((await emit(ana, "match:end")).ok, true);
+});

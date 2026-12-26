@@ -3,8 +3,13 @@
 
 import { useEffect, useState } from "react";
 import {
+  DIFFICULTIES,
+  DIFFICULTY_LABELS,
   GAME_META,
+  normalizeDifficulty,
+  STOP_IDLE_SECONDS,
   type Ack,
+  type Difficulty,
   type RoomSettings,
   type RoomSnapshot,
   type RoomThemeId,
@@ -235,13 +240,30 @@ export interface LobbySettingsProps {
   onToast?: (message: string, isError: boolean) => void;
 }
 
+const FORCA_LEVELS: Record<Difficulty, string> = {
+  MUITO_FACIL: "Palavras curtas do dia a dia.",
+  FACIL: "Palavras comuns, um pouco maiores.",
+  MEDIA: "Palavras conhecidas, com letras menos óbvias.",
+  DIFICIL: "Palavras longas ou pouco usadas.",
+  MUITO_DIFICIL: "Palavras raras e objetos pouco conhecidos.",
+};
+
+const MEMORIA_LEVELS: Record<Difficulty, string> = {
+  MUITO_FACIL: "Objetos bem diferentes.",
+  FACIL: "Só bichos.",
+  MEDIA: "O mesmo desenho, com cores e detalhes diferentes.",
+  DIFICIL: "O mesmo desenho e a mesma cor: mudam dois detalhes ou mais.",
+  MUITO_DIFICIL: "Desenhos quase iguais: muda um detalhe só.",
+};
+
 interface Draft {
   rounds: number;
   maxErrors: number;
-  difficulty: string;
+  difficulty: Difficulty;
   turnSeconds: number;
   roundSeconds: number;
   reviewSeconds: number;
+  minAnswers: number;
   pairs: number;
   categories: string;
   seatsMax: number;
@@ -264,11 +286,6 @@ function readBoolean(settings: Record<string, unknown>, key: string, fallback: b
   return typeof value === "boolean" ? value : fallback;
 }
 
-function readString(settings: Record<string, unknown>, key: string, fallback: string): string {
-  const value = settings[key];
-  return typeof value === "string" && value.length > 0 ? value : fallback;
-}
-
 function readCategories(settings: Record<string, unknown>): string[] {
   const value = settings.categories;
   if (Array.isArray(value)) {
@@ -284,10 +301,15 @@ function readDraft(room: RoomSnapshot): Draft {
   return {
     rounds: clamp(readNumber(settings, "rounds", readNumber(defaults, "rounds", 3)), 1, 10),
     maxErrors: clamp(readNumber(settings, "maxErrors", readNumber(defaults, "maxErrors", 6)), 4, 10),
-    difficulty: readString(settings, "difficulty", readString(defaults, "difficulty", "MEDIA")),
+    difficulty: normalizeDifficulty(settings.difficulty, normalizeDifficulty(defaults.difficulty, "MEDIA")),
     turnSeconds: clamp(readNumber(settings, "turnSeconds", readNumber(defaults, "turnSeconds", 30)), 10, 60),
     roundSeconds: clamp(readNumber(settings, "roundSeconds", readNumber(defaults, "roundSeconds", 90)), 30, 180),
     reviewSeconds: clamp(readNumber(settings, "reviewSeconds", readNumber(defaults, "reviewSeconds", 30)), 10, 60),
+    minAnswers: clamp(
+      readNumber(settings, "minAnswers", readNumber(defaults, "minAnswers", 5)),
+      0,
+      readCategories(settings).length
+    ),
     pairs: clamp(readNumber(settings, "pairs", readNumber(defaults, "pairs", 12)), 6, 24),
     categories: readCategories(settings).join(", "),
     seatsMax: clamp(readNumber(settings, "seatsMax", room.maxPlayers), 2, 8),
@@ -396,8 +418,10 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
       payload.roundSeconds = clamp(draft.roundSeconds, 30, 180);
       payload.reviewSeconds = clamp(draft.reviewSeconds, 10, 60);
       payload.categories = categories;
+      payload.minAnswers = clamp(draft.minAnswers, 0, categories.length);
     } else {
       payload.pairs = clamp(draft.pairs, 6, 24);
+      payload.difficulty = draft.difficulty;
       payload.turnSeconds = clamp(draft.turnSeconds, 10, 60);
     }
     const ok = await emit("lobby:settings", { settings: payload }, "Configurações aplicadas.");
@@ -426,6 +450,36 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 2000);
     notify("Tema exportado como JSON.", false);
+  }
+
+  const categoryCount = parseCategories(draft.categories)?.length ?? 12;
+
+  function difficultySelect(notes: Record<Difficulty, string>) {
+    return (
+      <div>
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="difficulty" className={labelCls}>
+            Dificuldade
+          </label>
+          <select
+            id="difficulty"
+            className="input-wood max-w-40"
+            value={draft.difficulty}
+            aria-describedby="difficulty-note"
+            onChange={(event) => patch({ difficulty: normalizeDifficulty(event.target.value, draft.difficulty) })}
+          >
+            {DIFFICULTIES.map((level) => (
+              <option key={level} value={level}>
+                {DIFFICULTY_LABELS[level]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p id="difficulty-note" className={"mt-1 " + mutedCls}>
+          {notes[draft.difficulty]}
+        </p>
+      </div>
+    );
   }
 
   function stepper(
@@ -537,21 +591,7 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
           <>
             {stepper("Rodadas", draft.rounds, 1, 10, 1, (value) => patch({ rounds: value }))}
             {stepper("Erros máximos", draft.maxErrors, 4, 10, 1, (value) => patch({ maxErrors: value }))}
-            <div className="flex items-center justify-between gap-3">
-              <label htmlFor="difficulty" className={labelCls}>
-                Dificuldade
-              </label>
-              <select
-                id="difficulty"
-                className="input-wood max-w-40"
-                value={draft.difficulty}
-                onChange={(event) => patch({ difficulty: event.target.value })}
-              >
-                <option value="FACIL">Fácil</option>
-                <option value="MEDIA">Média</option>
-                <option value="DIFICIL">Difícil</option>
-              </select>
-            </div>
+            {difficultySelect(FORCA_LEVELS)}
             <div>
               <div className="flex items-center justify-between">
                 <label htmlFor="forcaTurn" className={labelCls}>
@@ -612,6 +652,12 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
                 className="mt-1 w-full accent-[color:var(--color-brass-500)]"
               />
             </div>
+            {stepper("Respostas para poder dizer STOP", Math.min(draft.minAnswers, categoryCount), 0, categoryCount, 1, (value) =>
+              patch({ minAnswers: value })
+            )}
+            <p className={mutedCls}>
+              Se ninguém escrever por {STOP_IDLE_SECONDS} segundos, o STOP é liberado sem esse mínimo.
+            </p>
             <div>
               <label htmlFor="categories" className={labelCls}>
                 Categorias (2 a 12, separadas por vírgula)
@@ -630,6 +676,7 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
         {room.gameSlug === "memoria" && (
           <>
             {stepper("Pares", draft.pairs, 6, 24, 2, (value) => patch({ pairs: value }))}
+            {difficultySelect(MEMORIA_LEVELS)}
             <div>
               <div className="flex items-center justify-between">
                 <label htmlFor="memTurn" className={labelCls}>

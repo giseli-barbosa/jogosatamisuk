@@ -21,6 +21,51 @@ export const STOP_DEFAULT_CATEGORIES: string[] = [
   "Comida",
 ];
 
+export const DIFFICULTIES = ["MUITO_FACIL", "FACIL", "MEDIA", "DIFICIL", "MUITO_DIFICIL"] as const;
+
+export type Difficulty = (typeof DIFFICULTIES)[number];
+
+export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
+  MUITO_FACIL: "Muito fácil",
+  FACIL: "Fácil",
+  MEDIA: "Média",
+  DIFICIL: "Difícil",
+  MUITO_DIFICIL: "Muito difícil",
+};
+
+/** Desenhos e cores da Memória, do nível Média em diante. */
+export const MEMORIA_FIGURES = ["robo", "gato", "casa"] as const;
+
+export type MemoriaFigure = (typeof MEMORIA_FIGURES)[number];
+
+export const MEMORIA_COLORS = [
+  "#d64545",
+  "#3f74c9",
+  "#e3c02f",
+  "#4aa35a",
+  "#8a56c2",
+  "#e8872b",
+  "#2aa5a5",
+  "#e07bb0",
+] as const;
+
+export function normalizeDifficulty(value: unknown, fallback: Difficulty): Difficulty {
+  return DIFFICULTIES.find((level) => level === value) ?? fallback;
+}
+
+/** Sem ninguém escrever por este tempo, o mínimo de respostas do STOP deixa de valer. */
+export const STOP_IDLE_SECONDS = 20;
+
+/** Compara respostas do Stop: ignora acento, maiúscula e espaço repetido. */
+export function normalizeAnswer(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export const GAME_META: Record<GameSlug, GameMeta> = {
   forca: {
     name: "Forca",
@@ -41,6 +86,7 @@ export const GAME_META: Record<GameSlug, GameMeta> = {
       rounds: 5,
       roundSeconds: 90,
       reviewSeconds: 30,
+      minAnswers: 5,
       categories: STOP_DEFAULT_CATEGORIES,
     },
   },
@@ -51,6 +97,7 @@ export const GAME_META: Record<GameSlug, GameMeta> = {
     defaults: {
       rounds: 1,
       pairs: 12,
+      difficulty: "FACIL",
       turnSeconds: 30,
     },
   },

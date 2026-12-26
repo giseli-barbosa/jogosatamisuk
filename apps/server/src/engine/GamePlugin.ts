@@ -5,6 +5,8 @@ export interface GameContext {
   rng: { int(maxExclusive: number): number };
   setTimer(ms: number, id: string): void;
   clearTimer(id: string): void;
+  /** O que já saiu nesta sala, para não repetir na partida seguinte. */
+  used?: Set<string>;
   log?(message: string): void;
 }
 
@@ -43,6 +45,9 @@ export interface GamePlugin<S = unknown> {
   applyAction(state: S, action: GameAction, byUserId: string, now: number): ActionResult<S>;
 
   onTimer?(state: S, timerId: string, now: number): ActionResult<S>;
+
+  /** Alguém sentou, saiu, caiu ou voltou. `seats` traz quem está na mesa agora. */
+  onPresence?(state: S, seats: PlayerSeat[], now: number): ActionResult<S>;
 
   publicState(state: S, forUserId: string): unknown;
 
