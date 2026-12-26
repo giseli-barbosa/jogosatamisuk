@@ -5,7 +5,6 @@ export type GameSlug = (typeof GAME_SLUGS)[number];
 
 export interface GameMeta {
   name: string;
-  minPlayers: number;
   maxPlayers: number;
   defaults: Record<string, unknown>;
 }
@@ -69,7 +68,6 @@ export function normalizeAnswer(value: string): string {
 export const GAME_META: Record<GameSlug, GameMeta> = {
   forca: {
     name: "Forca",
-    minPlayers: 2,
     maxPlayers: 8,
     defaults: {
       rounds: 3,
@@ -80,7 +78,6 @@ export const GAME_META: Record<GameSlug, GameMeta> = {
   },
   stop: {
     name: "Stop / Adedonha",
-    minPlayers: 2,
     maxPlayers: 8,
     defaults: {
       rounds: 5,
@@ -92,7 +89,6 @@ export const GAME_META: Record<GameSlug, GameMeta> = {
   },
   memoria: {
     name: "Jogo da Memória",
-    minPlayers: 1,
     maxPlayers: 6,
     defaults: {
       rounds: 1,
@@ -106,11 +102,6 @@ export const GAME_META: Record<GameSlug, GameMeta> = {
 export function isGameSlug(value: unknown): value is GameSlug {
   return typeof value === "string" && (GAME_SLUGS as readonly string[]).includes(value);
 }
-
-export const DEFAULT_ROOM_SETTINGS = {
-  allowSpectators: true,
-  seatsMax: 6,
-};
 
 export const REACTION_IDS = ["clap", "laugh", "fire", "heart", "shock", "gg", "think", "boo"] as const;
 

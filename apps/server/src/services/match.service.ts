@@ -1,15 +1,14 @@
 // apps/server/src/services/match.service.ts
 import type { Server, Socket } from "socket.io";
-import { GAME_META, S2C, type PlayerSeat } from "@jogos/shared";
+import { S2C, type PlayerSeat } from "@jogos/shared";
 import { prisma } from "../db/client";
 import { registry } from "../engine/PluginRegistry";
 import { makeContext } from "../engine/GameContext";
 import type { GameContext, GamePlugin, RoundResult } from "../engine/GamePlugin";
-import type { Room } from "../realtime/rooms/Room";
+import type { MatchRuntime, Room } from "../realtime/rooms/Room";
 import { evaluateAchievements } from "./achievement.service";
 
 type BoundPlugin = GamePlugin & { ctx?: GameContext };
-type AnyState = Record<string, any>;
 
 export interface StandingRow {
   userId: string;
@@ -47,13 +46,16 @@ function toPublicSeat(seat: {
   };
 }
 
+/** Treino: uma pessoa só jogou, do começo ao fim. */
+function isPractice(match: MatchRuntime): boolean {
+  return Object.keys(match.totals).length === 1;
+}
+
 class MatchService {
   private ending = new Set<string>();
 
   private roundsOf(room: Room): number {
-    const meta = GAME_META[room.gameSlug];
-    const raw = Number(room.settings.rounds ?? meta.defaults.rounds ?? 3);
-    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 3;
+    return Number(room.settings.rounds);
   }
 
   private pluginOf(room: Room): BoundPlugin | null {
@@ -103,6 +105,8 @@ class MatchService {
       roundIndex: match.roundIndex,
       version: room.version,
       totals: Object.assign({}, match.totals),
+      roundCounted: match.roundCounted,
+      practice: isPractice(match),
       state: plugin.publicState(match.state, userId),
     };
   }
@@ -135,26 +139,40 @@ class MatchService {
     if (payload) socket.emit(S2C.GAME_STATE, payload);
   }
 
-  async start(io: Server, room: Room): Promise<string> {
-    if (room.phase === "PLAYING") throw serviceError("MATCH_IN_PROGRESS", "Já existe partida em andamento");
+  /** Sem oponente, só começa com `solo`: quem clicou já foi avisado de que vai treinar. */
+  async start(io: Server, room: Room, solo = false): Promise<string> {
+    if (room.phase !== "LOBBY" || room.starting) throw serviceError("MATCH_IN_PROGRESS", "A partida já começou.");
     const connected = room.connectedSeats();
-    const meta = GAME_META[room.gameSlug];
-    if (connected.length < meta.minPlayers) {
-      throw serviceError("NOT_READY", "Jogadores insuficientes para iniciar");
-    }
+    if (connected.length === 0) throw serviceError("NOT_READY", "Não há ninguém conectado à mesa.");
+    if (connected.length === 1 && !solo) throw serviceError("SOLO_CONFIRM", "Não há oponente na sala.");
     const plugin = this.bindPlugin(io, room);
-    const match = await prisma.match.create({
-      data: {
-        roomCode: room.code,
-        gameSlug: room.gameSlug,
-        hostId: room.hostId,
-        settingsJson: JSON.stringify(room.settings),
-        players: { create: connected.map((seat) => ({ userId: seat.userId })) },
-      },
-    });
+    let match;
+    room.starting = true;
+    try {
+      match = await prisma.match.create({
+        data: {
+          roomCode: room.code,
+          gameSlug: room.gameSlug,
+          hostId: room.hostId,
+          settingsJson: JSON.stringify(room.settings),
+          players: { create: connected.map((seat) => ({ userId: seat.userId })) },
+        },
+      });
+      // Enquanto o banco gravava, a sala pode ter fechado ou esvaziado.
+      if (room.closed || room.connectedSeats().length === 0) {
+        await prisma.match.update({ where: { id: match.id }, data: { status: "ABORTED", endedAt: new Date() } });
+        throw serviceError("NOT_READY", "Não há ninguém conectado à mesa.");
+      }
+    } finally {
+      room.starting = false;
+    }
     const totals: Record<string, number> = {};
-    for (let i = 0; i < connected.length; i += 1) totals[connected[i].userId] = 0;
-    room.match = { matchId: match.id, roundIndex: 0, state: null, totals, plugin };
+    const names: Record<string, string> = {};
+    for (const seat of connected) {
+      totals[seat.userId] = 0;
+      names[seat.userId] = seat.displayName;
+    }
+    room.match = { matchId: match.id, roundIndex: 0, state: null, totals, names, roundCounted: false, plugin };
     room.phase = "PLAYING";
     room.version = 0;
     const seats = Array.from(room.seats.values());
@@ -173,11 +191,22 @@ class MatchService {
     if (!match || !plugin) return;
     room.clearTimers();
     match.roundIndex += 1;
+    match.roundCounted = false;
     const seats = room.connectedSeats().map(toPublicSeat);
+    for (const seat of seats) this.enroll(room, match, seat.userId);
     const ctx = this.contextOf(io, room, plugin);
     match.state = plugin.init(ctx, seats, room.settings, match.roundIndex, Date.now());
     room.version += 1;
     this.emitState(io, room, S2C.GAME_STARTED);
+  }
+
+  /** Põe a pessoa no placar da partida, com os pontos que já tinha. */
+  private enroll(room: Room, match: MatchRuntime, userId: string): void {
+    const seat = room.seats.get(userId);
+    if (!seat) return;
+    match.totals[userId] ??= 0;
+    match.names[userId] = seat.displayName;
+    seat.score = match.totals[userId];
   }
 
   handleAction(
@@ -188,7 +217,7 @@ class MatchService {
     ack?: (response: unknown) => void
   ): void {
     const match = room.match;
-    if (!match || room.phase !== "PLAYING") {
+    if (!match || match.closing || room.phase !== "PLAYING") {
       ack?.(fail("MATCH_IN_PROGRESS", "Nenhuma partida ativa"));
       return;
     }
@@ -222,7 +251,7 @@ class MatchService {
   private onTimer(io: Server, room: Room, timerId: string): void {
     const match = room.match;
     const plugin = this.pluginOf(room);
-    if (!match || !plugin || room.phase !== "PLAYING" || !plugin.onTimer) return;
+    if (!match || match.closing || !plugin || room.phase !== "PLAYING" || !plugin.onTimer) return;
     let result;
     try {
       result = plugin.onTimer(match.state, timerId, Date.now());
@@ -238,7 +267,7 @@ class MatchService {
   forceEndRound(io: Server, room: Room): void {
     const match = room.match;
     const plugin = this.pluginOf(room);
-    if (!match || room.phase !== "PLAYING") return;
+    if (!match || match.closing || room.phase !== "PLAYING") return;
     if (!plugin || !plugin.onTimer) {
       void this.endRound(io, room);
       return;
@@ -275,6 +304,7 @@ class MatchService {
       const seat = room.seats.get(userId);
       if (seat) seat.score = match.totals[userId];
     }
+    match.roundCounted = true;
 
     try {
       await prisma.round.create({
@@ -295,6 +325,8 @@ class MatchService {
     } catch (error) {
       console.error("[jogos] falha ao persistir rodada:", error);
     }
+    // A partida pode ter sido encerrada enquanto o banco gravava.
+    if (room.match !== match || match.closing) return;
 
     const isLast =
       match.roundIndex >= this.roundsOf(room) || (plugin ? plugin.isMatchOver(match.state) : true);
@@ -327,22 +359,28 @@ class MatchService {
     this.emitLobby(io, room);
   }
 
-  async endMatch(io: Server, room: Room, status: "FINISHED" | "ABORTED"): Promise<void> {
+  endMatch(io: Server, room: Room, status: "FINISHED" | "ABORTED"): Promise<void> {
     const match = room.match;
-    if (!match) return;
+    if (!match) return Promise.resolve();
+    match.closing ??= this.closeMatch(io, room, match, status === "FINISHED" && isPractice(match) ? "PRACTICE" : status);
+    return match.closing;
+  }
+
+  /** `PRACTICE` é a partida terminada por uma pessoa só: fica fora do ranking, do histórico e das medalhas. */
+  private async closeMatch(
+    io: Server,
+    room: Room,
+    match: MatchRuntime,
+    status: "FINISHED" | "ABORTED" | "PRACTICE"
+  ): Promise<void> {
     room.clearTimers();
 
     const standings: StandingRow[] = Object.keys(match.totals)
-      .map((userId) => {
-        const seat = room.seats.get(userId);
-        return {
-          userId,
-          name: seat ? seat.displayName : "Jogador",
-          score: match.totals[userId],
-          placement: 0,
-          isWinner: false,
-        };
-      })
+      .map((userId) => ({
+        userId,
+        name: room.seats.get(userId)?.displayName ?? match.names[userId] ?? "Jogador",
+        score: match.totals[userId],
+      }))
       .sort((a, b) => b.score - a.score)
       .map((row, index) => ({
         userId: row.userId,
@@ -390,6 +428,8 @@ class MatchService {
       standings,
       mvpUserId: standings.length > 0 ? standings[0].userId : null,
       achievements,
+      practice: isPractice(match),
+      aborted: status === "ABORTED",
     });
 
     room.match = null;
@@ -411,7 +451,7 @@ class MatchService {
   syncPresence(io: Server, room: Room): void {
     const match = room.match;
     const plugin = this.pluginOf(room);
-    if (!match || !plugin || room.phase !== "PLAYING" || !plugin.onPresence) return;
+    if (!match || match.closing || !plugin || room.phase !== "PLAYING" || !plugin.onPresence) return;
     const result = plugin.onPresence(match.state, Array.from(room.seats.values()).map(toPublicSeat), Date.now());
     match.state = result.state;
     room.version += 1;
@@ -427,55 +467,13 @@ class MatchService {
       return;
     }
     this.syncPresence(io, room);
-    const state = match.state as unknown as AnyState;
-    if (!state || !Array.isArray(state.turnOrder)) return;
-    const index = state.turnOrder.indexOf(userId);
-    if (index < 0) return;
-
-    const wasCurrentTurn = index === state.turnIdx;
-    state.turnOrder.splice(index, 1);
-    if (state.turnOrder.length === 0) {
-      void this.endMatch(io, room, "ABORTED");
-      return;
-    }
-    if (wasCurrentTurn) {
-      state.turnIdx = state.turnIdx % state.turnOrder.length;
-      const seconds = Number(state.turnSeconds) || 30;
-      state.deadlineAt = Date.now() + seconds * 1000;
-      const plugin = this.pluginOf(room);
-      if (plugin && plugin.ctx) plugin.ctx.setTimer(seconds * 1000, "turn");
-    } else if (index < state.turnIdx) {
-      state.turnIdx -= 1;
-    }
-    if (state.turnIdx >= state.turnOrder.length) state.turnIdx = 0;
-    room.version += 1;
-    this.emitState(io, room, S2C.GAME_STATE);
   }
 
+  /** Alguém sentou no meio da partida, ou voltou depois de cair. */
   onSeatAdded(io: Server, room: Room, userId: string): void {
-    const match = room.match;
-    if (!match) return;
-    const seat = room.seats.get(userId);
-    if (!seat) return;
-    if (match.totals[userId] === undefined) match.totals[userId] = 0;
-    seat.score = match.totals[userId];
-
-    const state = match.state as unknown as AnyState;
-    if (state && Array.isArray(state.turnOrder) && !state.turnOrder.includes(userId)) {
-      state.turnOrder.push(userId);
-      if (state.game === "memoria") {
-        state.pairsBy[userId] = 0;
-        state.bonusBy[userId] = 0;
-        state.streakBy[userId] = 0;
-        state.bestStreak[userId] = 0;
-      }
-      if (state.game === "forca") {
-        state.correctBy[userId] = 0;
-      }
-    }
+    if (!room.match) return;
+    this.enroll(room, room.match, userId);
     this.syncPresence(io, room);
-    room.version += 1;
-    this.emitState(io, room, S2C.GAME_STATE);
   }
 }
 

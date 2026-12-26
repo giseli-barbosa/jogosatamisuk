@@ -19,16 +19,13 @@ import type { Room } from "../rooms/Room";
 const ok = <T>(data: T) => ({ ok: true as const, data });
 const fail = (code: string, message = "") => ({ ok: false as const, error: { code, message } });
 
-function notifyMatchSeatAdded(io: Server, room: Room, socket: Socket, userId: string): void {
-  if (!room.match) return;
-  const service = matchService as unknown as {
-    onSeatAdded?: (io: Server, room: Room, userId: string) => void;
-    sendSnapshot: (io: Server, room: Room, socket: Socket) => void;
-  };
-  if (typeof service.onSeatAdded === "function") {
-    service.onSeatAdded(io, room, userId);
-  }
-  service.sendSnapshot(io, room, socket);
+/** A pessoa joga por uma aba só: a mais nova fica e a antiga é avisada. */
+function releaseOldTab(io: Server, room: Room, previous: string | null, socket: Socket): void {
+  if (!previous || previous === socket.id) return;
+  const old = io.sockets.sockets.get(previous);
+  if (!old) return;
+  old.emit(S2C.ROOM_CLOSED, { reason: "OTHER_TAB" });
+  void old.leave(room.ioRoom);
 }
 
 export function registerRoomHandlers(io: Server, socket: Socket): void {
@@ -65,6 +62,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
     if (mine && mine.code !== room.code) return ack?.(fail("ALREADY_IN_ROOM"));
 
     rooms.cancelPendingRemoval(user.id);
+    const previousSocket = room.getSocketId(user.id);
 
     let role: RoomRole;
     if (room.isSeated(user.id)) {
@@ -95,11 +93,13 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
       }
     }
 
+    releaseOldTab(io, room, previousSocket, socket);
     socket.join(room.ioRoom);
     ack?.(ok({ room: room.snapshot(), role }));
     io.to(room.ioRoom).emit(S2C.PRESENCE_UPDATED, { userId: user.id, connected: true, role });
     rooms.broadcastLobby(io, room);
-    if (role === "player") matchService.syncPresence(io, room);
+    // Também para quem volta: pode ter caído antes de a rodada começar e estar fora dela.
+    if (role === "player") matchService.onSeatAdded(io, room, user.id);
     if (room.match) matchService.sendSnapshot(io, room, socket);
   });
 
@@ -152,7 +152,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
       role: "player",
     });
     rooms.broadcastLobby(io, room);
-    notifyMatchSeatAdded(io, room, socket, user.id);
+    matchService.onSeatAdded(io, room, user.id);
     ack?.(ok({ seated: true }));
   });
 }

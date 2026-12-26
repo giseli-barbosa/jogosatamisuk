@@ -1,6 +1,7 @@
 // apps/server/src/realtime/rooms/Room.ts
 import {
-  GAME_META,
+  MIN_SEATS,
+  normalizeSettings,
   type GameSlug,
   type LobbyUpdatedPayload,
   type PlayerSeat,
@@ -26,6 +27,12 @@ export interface MatchRuntime {
   roundIndex: number;
   state: unknown;
   totals: Record<string, number>;
+  /** Nome de quem jogou, inclusive de quem já saiu da mesa. */
+  names: Record<string, string>;
+  /** Os pontos da rodada atual já estão em `totals`. */
+  roundCounted: boolean;
+  /** Encerramento em andamento, para a partida não terminar duas vezes. */
+  closing?: Promise<void>;
   plugin?: unknown;
 }
 
@@ -33,22 +40,6 @@ export interface RoomUser {
   id: string;
   displayName: string;
   avatarId: string;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function toNumber(value: unknown, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function normalizeSettings(raw: Record<string, unknown>, seatsMaxFallback: number): RoomSettings {
-  const merged = Object.assign({}, raw) as RoomSettings;
-  merged.allowSpectators = typeof raw.allowSpectators === "boolean" ? raw.allowSpectators : true;
-  merged.seatsMax = clamp(toNumber(raw.seatsMax, seatsMaxFallback), 2, 8);
-  return merged;
 }
 
 function publicSeat(seat: Seat): PlayerSeat {
@@ -80,6 +71,9 @@ export class Room {
   themeId: RoomThemeId;
   settings: RoomSettings;
   match: MatchRuntime | null = null;
+  /** Entre o clique em iniciar e a partida existir: ninguém muda regras nem inicia de novo. */
+  starting = false;
+  closed = false;
   timers = new Map<string, NodeJS.Timeout>();
   /** Palavras que já saíram na sala. Vive na memória, como a própria sala. */
   readonly used = new Set<string>();
@@ -88,12 +82,10 @@ export class Room {
     public readonly code: string,
     public readonly gameSlug: GameSlug,
     public hostId: string,
-    public maxPlayers: number,
     settings: Record<string, unknown>,
     themeId?: RoomThemeId
   ) {
-    this.settings = normalizeSettings(settings, maxPlayers);
-    this.maxPlayers = this.settings.seatsMax;
+    this.settings = normalizeSettings(gameSlug, settings);
     this.themeId = themeId ?? "feltro";
   }
 
@@ -102,6 +94,10 @@ export class Room {
   }
 
   get seatsMax(): number {
+    return this.settings.seatsMax;
+  }
+
+  get maxPlayers(): number {
     return this.settings.seatsMax;
   }
 
@@ -139,6 +135,8 @@ export class Room {
 
   private touchOccupancy(): void {
     this.lastEmptyAt = this.isEmpty() ? Date.now() : 0;
+    // Quem entra numa sala que ficou vazia assume: sem isso, ninguém poderia iniciar.
+    if (!this.hasParticipant(this.hostId)) this.transferHost();
   }
 
   addSeat(user: RoomUser, socketId: string): Seat | null {
@@ -268,40 +266,18 @@ export class Room {
   }
 
   setSettings(partial: Record<string, unknown>): boolean {
-    if (partial.seatsMax !== undefined) {
-      const requested = clamp(toNumber(partial.seatsMax, this.seatsMax), 2, 8);
-      if (requested < this.seats.size) return false;
-    }
-    const merged = normalizeSettings(Object.assign({}, this.settings, partial), this.seatsMax);
-    this.settings = merged;
-    this.maxPlayers = merged.seatsMax;
-    if (!merged.allowSpectators && this.spectators.size > 0) {
-      const ids = Array.from(this.spectators.keys());
-      for (let i = 0; i < ids.length; i += 1) {
-        this.removeSpectator(ids[i]);
-      }
-    }
+    const next = normalizeSettings(this.gameSlug, Object.assign({}, this.settings, partial));
+    if (next.seatsMax < Math.max(MIN_SEATS, this.seats.size)) return false;
+    this.settings = next;
     return true;
   }
 
-  clearSpectators(): string[] {
-    const entries = Array.from(this.spectators.values());
-    const removed: string[] = [];
-    for (let i = 0; i < entries.length; i += 1) {
-      removed.push(entries[i].userId);
-      this.removeSpectator(entries[i].userId);
-    }
-    return removed;
-  }
-
+  /** Sozinho à mesa, o anfitrião não precisa se marcar como pronto: a tela pede outra confirmação. */
   canStart(): boolean {
-    const meta = GAME_META[this.gameSlug];
-    const connected = Array.from(this.seats.values()).filter((seat) => seat.connected);
-    return (
-      this.phase === "LOBBY" &&
-      connected.length >= meta.minPlayers &&
-      connected.every((seat) => seat.ready)
-    );
+    const connected = this.connectedSeats();
+    if (this.phase !== "LOBBY" || this.starting || connected.length === 0) return false;
+    if (connected.length === 1 && connected[0].userId === this.hostId) return true;
+    return connected.every((seat) => seat.ready);
   }
 
   connectedSeats(): Seat[] {

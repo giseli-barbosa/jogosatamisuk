@@ -2,8 +2,6 @@
 import { randomInt } from "node:crypto";
 import type { Server, Socket } from "socket.io";
 import {
-  DEFAULT_ROOM_SETTINGS,
-  GAME_META,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   S2C,
@@ -14,15 +12,6 @@ import { config } from "../../config";
 import { userChannel } from "../hub";
 import { matchService } from "../../services/match.service";
 import { Room } from "./Room";
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function toNumber(value: unknown, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
 
 function managerError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
@@ -62,19 +51,8 @@ class RoomManager {
     if (this.rooms.size >= config.MAX_ROOMS) {
       throw managerError("ROOM_LIMIT", "Limite de salas simultâneas atingido");
     }
-    const meta = GAME_META[gameSlug];
-    const incoming = settings ?? {};
-    const requestedSeats = maxPlayers ?? toNumber(incoming.seatsMax, meta.maxPlayers);
-    const seatsMax = clamp(Math.floor(requestedSeats), 2, Math.min(8, meta.maxPlayers));
-    const allowSpectators =
-      typeof incoming.allowSpectators === "boolean"
-        ? incoming.allowSpectators
-        : DEFAULT_ROOM_SETTINGS.allowSpectators;
-    const merged = Object.assign({}, DEFAULT_ROOM_SETTINGS, meta.defaults, incoming, {
-      seatsMax,
-      allowSpectators,
-    });
-    const room = new Room(this.newCode(), gameSlug, hostId, seatsMax, merged, themeId ?? "feltro");
+    const seats = maxPlayers === undefined ? {} : { seatsMax: maxPlayers };
+    const room = new Room(this.newCode(), gameSlug, hostId, { ...settings, ...seats }, themeId ?? "feltro");
     this.rooms.set(room.code, room);
     return room;
   }
@@ -233,6 +211,7 @@ class RoomManager {
       this.cancelPendingRemoval(participants[i]);
     }
     room.clearTimers();
+    room.closed = true;
     this.rooms.delete(code);
   }
 
