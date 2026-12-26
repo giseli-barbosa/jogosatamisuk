@@ -43,9 +43,9 @@ Ordem sugerida.
 | 2 | Empate dá vitória a um só (o ranking mostra vitórias com 0 ponto) | vitória partilhada; sem vencedor se todos zerarem | sim |
 | 3 | STOP pode ser apertado com tudo em branco | exigir todas as categorias preenchidas | sim |
 | 4 | Dependências com falhas conhecidas (`next`, `zod`, `prisma`) | atualizar em tarefa própria, com os testes | não |
-| 5 | Cronômetro usa o relógio do aparelho | usar o evento `time:sync`, que o servidor já tem | não |
+| 5 | Cronômetro usa o relógio do aparelho | feito em 26/12: usa o evento `time:sync` | não |
 | 6 | Contestação não pode ser desfeita | o botão alterna o voto | não |
-| 7 | Anfitrião não tem botão para encerrar rodada ou partida | expor `round:forceEnd` e `match:end` na tela | não |
+| 7 | Anfitrião não tem botão para encerrar rodada ou partida | feito em 26/12 para a partida; a rodada continua sem botão | não |
 | 8 | Salas somem quando o servidor reinicia | aceitar e avisar na tela, ou gravar o estado | sim |
 
 ## Melhorias

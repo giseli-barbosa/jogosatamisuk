@@ -18,6 +18,7 @@ Gamão dos Mestres (subdomínio ainda por confirmar em definitivo).
 - **Memória** — cinco níveis, de objetos bem diferentes a cartas quase iguais.
 
 Regras dos níveis e da votação do Stop: [docs/NIVEIS-E-VOTACAO.md](docs/NIVEIS-E-VOTACAO.md).
+Regras da sala, quem as muda e treino sozinho: [docs/SALA-E-TREINO.md](docs/SALA-E-TREINO.md).
 
 Com salas, lobby, espectadores, temas visuais por sala, reações, ranking,
 histórico e conquistas.
