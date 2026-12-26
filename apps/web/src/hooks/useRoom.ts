@@ -108,7 +108,8 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
         setRole(data.role ?? null);
         setError(null);
         setLoading(false);
-      } else {
+      } else if (ack.error.code !== "OFFLINE") {
+        // Se a conexão caiu, o onConnect entra de novo: a mesa continua na tela.
         setError(ack.error.code);
         setLoading(false);
       }

@@ -183,6 +183,9 @@ export default function SalaPage({ params, searchParams }: {
   }, [settings, gameSlug, hostId, me, showToast]);
 
   const [starting, setStarting] = useState(false);
+  // `start` espera respostas do servidor, e a mesa pode mudar enquanto isso.
+  const latestRoom = useRef(room);
+  latestRoom.current = room;
   /** Lista de categorias digitada e ainda não aceita pela sala. */
   const unsaved = useRef(false);
   /** Início que espera a confirmação de treino, e quem estava à mesa quando o aviso abriu. */
@@ -243,20 +246,35 @@ export default function SalaPage({ params, searchParams }: {
     const field = document.getElementById("categories");
     if (field && document.activeElement === field) field.blur();
     if (unsaved.current) {
+      setSoloFor(null);
       showToast("A lista de categorias não foi salva. Corrija antes de iniciar.", true);
-      field?.focus();
+      // Espera o aviso de treino fechar, porque ele prende o foco.
+      window.setTimeout(() => field?.focus(), 0);
       return;
     }
-    const ask = () => setSoloFor({ event, player: connectedPlayers[0]?.userId });
-    if (alone && !solo) return ask();
+    const askIfAlone = () => {
+      const online = latestRoom.current?.players.filter((seat) => seat.connected) ?? [];
+      if (online.length !== 1) return false;
+      setSoloFor({ event, player: online[0].userId });
+      return true;
+    };
+    if (!solo && askIfAlone()) return;
     setStarting(true);
     const saved = await rules.flush();
     const ack = saved ? await emit(event, solo ? { solo: true } : {}) : null;
     setStarting(false);
-    if (ack && !ack.ok && ack.error.code === "SOLO_CONFIRM" && alone) return ask();
+    if (ack && !ack.ok && ack.error.code === "SOLO_CONFIRM" && askIfAlone()) return;
     setSoloFor(null);
     if (ack) showFailure(ack);
   }
+
+  // Quem acabou de treinar, e continua só na mesa, já sabe que não há oponente.
+  const trainAgain =
+    standings?.practice === true &&
+    standings.standings.length === 1 &&
+    room?.players.length === 1 &&
+    room.players[0].userId === me &&
+    standings.standings[0].userId === me;
 
   async function setReady(ready: boolean) {
     showFailure(await actions.ready(ready));
@@ -490,11 +508,10 @@ export default function SalaPage({ params, searchParams }: {
                     <button
                       type="button"
                       disabled={starting}
-                      // Quem acabou de treinar já sabe que está sozinho.
-                      onClick={() => void start(C2S.MATCH_RESTART, alone && standings.practice === true)}
+                      onClick={() => void start(C2S.MATCH_RESTART, trainAgain)}
                       className="rounded-xl bg-[color:var(--color-felt-700)] px-4 py-2 text-sm font-semibold text-[color:var(--color-paper)]"
                     >
-                      {!alone ? "Jogar revanche" : standings.practice ? "Treinar de novo" : "Jogar de novo"}
+                      {trainAgain ? "Treinar de novo" : alone ? "Jogar de novo" : "Jogar revanche"}
                     </button>
                   )}
                   <button

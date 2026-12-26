@@ -1,7 +1,7 @@
 // apps/web/src/components/lobby/LobbySettings.tsx
 "use client";
 
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   C2S,
   CATEGORY_LIMITS,
@@ -299,6 +299,8 @@ export default function LobbySettings({ room, me, rules, unsaved, onEmit, onToas
 
   // Quem não pode mais editar não fica com um texto que a sala não tem.
   const canEdit = isHost && !locked;
+  const editable = useRef(canEdit);
+  editable.current = canEdit;
   useEffect(() => {
     if (canEdit) return;
     unsaved.current = false;
@@ -306,6 +308,14 @@ export default function LobbySettings({ room, me, rules, unsaved, onEmit, onToas
     setCategoriesError("");
     setAskEvict(false);
   }, [canEdit, unsaved]);
+
+  useEffect(
+    () => () => {
+      editable.current = false;
+      unsaved.current = false;
+    },
+    [unsaved]
+  );
 
   const watchers = room.spectators.filter((entry) => entry.userId !== me);
   const watching = room.spectators.length > watchers.length;
@@ -346,11 +356,13 @@ export default function LobbySettings({ room, me, rules, unsaved, onEmit, onToas
     }
     unsaved.current = false;
     setCategoriesError("");
-    if (list.join("|") === savedCategories.join("|") || (await change({ categories: list }))) {
+    const current = room.settings.categories;
+    if ((Array.isArray(current) && list.join("|") === current.join("|")) || (await change({ categories: list }))) {
       // Se a pessoa já voltou a digitar, o texto novo fica.
-      setCategoriesText((current) => (current === categoriesText ? null : current));
+      setCategoriesText((text) => (text === categoriesText ? null : text));
       return;
     }
+    if (!editable.current) return;
     unsaved.current = true;
     setCategoriesError("Não salvo. O texto continua aqui: toque no campo e saia dele para tentar de novo.");
   }
@@ -513,7 +525,13 @@ export default function LobbySettings({ room, me, rules, unsaved, onEmit, onToas
                 {categoriesError || (canEdit ? "Salva ao sair do campo." : "")}
               </p>
               {categoriesError && (
-                <button type="button" className={btnGhost + " mt-2"} onClick={dropCategories}>
+                <button
+                  type="button"
+                  className={btnGhost + " mt-2"}
+                  // Sem isto, o campo perde o foco antes do clique e salva o texto que se quer descartar.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={dropCategories}
+                >
                   Voltar à lista da sala
                 </button>
               )}
