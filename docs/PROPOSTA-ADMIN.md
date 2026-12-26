@@ -39,7 +39,8 @@ As lacunas 1, 2 e 8 foram resolvidas na Etapa 1. Da 4, falta só o prazo.
   motivo da conta; ele continua no registro.
 - **Limpeza de contas não confirmadas** depois de 7 dias, ao subir o servidor e uma vez por dia. Só
   apaga quem nunca entrou nem tem partida, convite criado, papel de administrador ou link ainda
-  válido. Conta desativada fica. O convite usado pela conta apagada continua gasto: crie outro.
+  válido. Conta desativada fica, e a reativada ganha outros 7 dias. O
+  convite usado pela conta apagada continua gasto: crie outro.
 
 ### Etapa 2: atendimento
 

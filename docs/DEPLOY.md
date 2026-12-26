@@ -62,6 +62,8 @@ docker compose up -d --no-build
 ```
 
 Ao atualizar de novo, reative pelo painel as contas que quiser (botão "Ativar").
+Faça isso já na versão nova: a limpeza espera 7 dias a contar da reativação antes de apagar uma conta
+que continue sem confirmar.
 
 ### 2. Restaurar o backup
 
