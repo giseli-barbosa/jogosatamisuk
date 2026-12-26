@@ -1,5 +1,6 @@
 // apps/server/src/services/invite.service.ts
 import { randomBytes } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../db/client";
 import { createAccount, newAccountData, rethrowUnique, serviceError, welcomeAccount } from "./account.service";
 
@@ -21,10 +22,10 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-export async function createInvite(adminId: string, input: CreateInviteInput) {
+export async function createInvite(db: Prisma.TransactionClient, adminId: string, input: CreateInviteInput) {
   const maxUses = clamp(Math.floor(input.maxUses ?? 1), 1, 50);
   const hours = input.hours === undefined ? undefined : clamp(input.hours, 1, 720);
-  return prisma.invite.create({
+  return db.invite.create({
     data: {
       token: randomBytes(24).toString("base64url"),
       label: input.label ? input.label.slice(0, 40) : null,
@@ -73,8 +74,8 @@ export async function listInvites() {
   });
 }
 
-export async function revokeInvite(inviteId: string): Promise<boolean> {
-  const result = await prisma.invite.updateMany({
+export async function revokeInvite(db: Prisma.TransactionClient, inviteId: string): Promise<boolean> {
+  const result = await db.invite.updateMany({
     where: { id: inviteId, revokedAt: null },
     data: { revokedAt: new Date() },
   });

@@ -5,7 +5,19 @@ import { initDb, prisma, disconnectDb } from "./db/client";
 import { createApp } from "./app";
 import { attachRealtime } from "./realtime/io";
 import { ensureSeed } from "./services/seed.service";
+import { pruneUnconfirmed } from "./services/account.service";
 import { registerPlugins } from "./plugins";
+
+const DAY_MS = 86_400_000;
+
+async function cleanUnconfirmed(): Promise<void> {
+  try {
+    const removed = await pruneUnconfirmed();
+    if (removed > 0) console.log(`[jogos] contas não confirmadas apagadas: ${removed}`);
+  } catch (err) {
+    console.error("[jogos] falha ao limpar contas não confirmadas:", err);
+  }
+}
 
 async function abortRunningMatches(): Promise<void> {
   try {
@@ -21,6 +33,8 @@ async function abortRunningMatches(): Promise<void> {
 async function main(): Promise<void> {
   await initDb();
   await ensureSeed();
+  await cleanUnconfirmed();
+  setInterval(() => void cleanUnconfirmed(), DAY_MS).unref();
   registerPlugins();
 
   const server = http.createServer(createApp());

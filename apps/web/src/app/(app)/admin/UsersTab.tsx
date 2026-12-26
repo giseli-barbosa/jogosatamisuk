@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createUserResetLink, listUsers, releaseUser, setUserActive, setUserRole, type AdminUser } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { errorText } from "@/lib/messages";
-import ConfirmButton from "@/components/ui/ConfirmButton";
+import ConfirmButton, { buttonClass } from "@/components/ui/ConfirmButton";
+import { Field } from "@/components/ui/Form";
 import { errorClass, formatDateTime, mutedClass, tagClass, useLoad } from "./useLoad";
 
 export default function UsersTab() {
@@ -12,6 +13,7 @@ export default function UsersTab() {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<{ name: string; url: string; copied: boolean } | null>(null);
+  const [leaving, setLeaving] = useState<{ id: string; reason: string } | null>(null);
   const load = useCallback(() => listUsers(query), [query]);
   const { data, error, setError, reload } = useLoad(load);
 
@@ -38,6 +40,15 @@ export default function UsersTab() {
       const { url } = await createUserResetLink(user.id);
       setLink({ name: user.displayName, url, copied: await copyText(url) });
     });
+
+  function handleDeactivate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!leaving) return;
+    void run(async () => {
+      await setUserActive(leaving.id, false, leaving.reason);
+      setLeaving(null);
+    });
+  }
 
   return (
     <section className="mt-5" aria-label="Usuários">
@@ -93,6 +104,9 @@ export default function UsersTab() {
               <p className="text-xs text-felt-500">
                 Desde {formatDateTime(user.createdAt)} · último acesso {formatDateTime(user.lastSeenAt)}
               </p>
+              {!user.isActive && user.deactivationReason && (
+                <p className="mt-1 break-words text-xs text-felt-700">Motivo: {user.deactivationReason}</p>
+              )}
             </div>
             {!user.isMaster && (
               <div className="flex flex-wrap gap-2">
@@ -116,13 +130,48 @@ export default function UsersTab() {
                   disabled={busy}
                   onConfirm={() => run(() => setUserRole(user.id, user.role === "ADMIN" ? "PLAYER" : "ADMIN"))}
                 />
-                <ConfirmButton
-                  label={user.isActive ? "Desativar" : "Ativar"}
-                  confirmLabel={user.isActive ? "Desativar e desconectar?" : "Ativar de novo?"}
-                  disabled={busy}
-                  onConfirm={() => run(() => setUserActive(user.id, !user.isActive))}
-                />
+                {user.isActive ? (
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    disabled={busy}
+                    aria-expanded={leaving?.id === user.id}
+                    onClick={() => setLeaving(leaving?.id === user.id ? null : { id: user.id, reason: "" })}
+                  >
+                    Desativar
+                  </button>
+                ) : (
+                  <ConfirmButton
+                    label="Ativar"
+                    confirmLabel="Ativar de novo?"
+                    disabled={busy}
+                    onConfirm={() => run(() => setUserActive(user.id, true))}
+                  />
+                )}
               </div>
+            )}
+            {leaving?.id === user.id && (
+              <form onSubmit={handleDeactivate} className="basis-full space-y-3">
+                <Field
+                  id="reason"
+                  label={`Motivo para desativar ${user.displayName} (opcional)`}
+                  hint="A pessoa vê o motivo quando tenta entrar com a senha certa."
+                  value={leaving.reason}
+                  onChange={(event) => setLeaving({ id: user.id, reason: event.target.value })}
+                  maxLength={200}
+                  autoComplete="off"
+                  autoFocus
+                  disabled={busy}
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button type="submit" className="btn-felt" disabled={busy}>
+                    Desativar e desconectar
+                  </button>
+                  <button type="button" className={buttonClass} disabled={busy} onClick={() => setLeaving(null)}>
+                    Cancelar
+                  </button>
+                </div>
+              </form>
             )}
           </li>
         ))}

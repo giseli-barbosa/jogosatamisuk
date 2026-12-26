@@ -1,18 +1,21 @@
 # Proposta: controle administrativo
 
-Situação em 24/12/2026. Nada desta lista foi implementado, salvo o que está em "Já existe".
+Situação em 26/12/2026. A Etapa 1 foi implementada; as etapas 2 e 3 ainda não.
 
 ## Já existe
 
 | Área | O que dá para fazer |
 | --- | --- |
 | Visão geral | Total de usuários, salas abertas, partidas do dia, aviso de e-mail desligado |
-| Usuários | Buscar, ativar e desativar, promover e rebaixar, link de nova senha, liberar sem confirmar o e-mail |
+| Usuários | Buscar, ativar e desativar (com motivo opcional), promover e rebaixar, link de nova senha, liberar sem confirmar o e-mail |
 | Salas ao vivo | Ver quem está em cada sala e encerrar |
 | Partidas | As 50 mais recentes, com placar |
-| Convites | Criar, limitar usos e validade, revogar |
+| Convites | Criar, limitar usos e validade, revogar; ligar o "cadastro só com convite" |
+| Registro | Quem fez o quê, com quem e quando, do mais novo ao mais antigo, em páginas de 50 |
 
 ## Lacunas encontradas
+
+As lacunas 1, 2 e 8 foram resolvidas na Etapa 1. Da 4, falta só o prazo.
 
 1. **Nada fica registrado.** Não há como saber qual administrador desativou uma conta ou encerrou uma sala.
 2. **O cadastro é aberto.** Quem achar o site cria conta; o convite de acesso não restringe nada.
@@ -25,14 +28,19 @@ Situação em 24/12/2026. Nada desta lista foi implementado, salvo o que está e
 
 ## Proposta
 
-### Etapa 1: controle básico (recomendada)
+### Etapa 1: controle básico (feita)
 
-- **Registro de ações:** quem fez, o quê, com quem e quando, em uma aba "Registro". O Gamão tem a
-  tabela e a tela (`logSecurityEvent`, `AuditPage`), que podem ser adaptadas.
-- **Cadastro só com convite:** chave liga/desliga no painel. Ligada, só cria conta quem tem convite de
-  acesso ou link de uma sala aberta.
-- **Desativar com motivo**, mostrado à pessoa quando ela acerta a senha.
-- **Limpeza de contas não confirmadas** depois de 7 dias, se nunca entraram.
+- **Registro de ações:** quem fez, o quê, com quem e quando, em uma aba "Registro". Guarda os
+  nomes, então continua legível se a conta mudar ou sumir. Nunca guarda tokens, links, senhas nem
+  e-mails; link ou e-mail colado no rótulo do convite ou no motivo vira "[oculto]".
+- **Cadastro só com convite:** chave liga/desliga na aba "Convites", desligada por padrão. Ligada, só cria
+  conta quem tem convite de acesso ou link de uma sala aberta. Quem já tem conta não é afetado.
+- **Desativar com motivo**, mostrado à pessoa só quando ela acerta a senha ou o PIN. Reativar apaga o
+  motivo da conta; ele continua no registro.
+- **Limpeza de contas não confirmadas** depois de 7 dias, ao subir o servidor e uma vez por dia. Só
+  apaga quem nunca entrou nem tem partida, convite criado, papel de administrador ou link ainda
+  válido. Conta desativada fica, e a reativada ganha outros 7 dias. O
+  convite usado pela conta apagada continua gasto: crie outro.
 
 ### Etapa 2: atendimento
 

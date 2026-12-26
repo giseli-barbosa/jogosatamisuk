@@ -18,6 +18,8 @@ import { accountMailLimitReached, inTurn, MAILS_PER_HOUR, withMailSlot } from ".
 
 const MINUTE_MS = 60_000;
 const VERIFICATION_HOURS = 24;
+const UNCONFIRMED_DAYS = 7;
+const INVITE_ONLY = "inviteOnly";
 export const ADMIN_RESET_MINUTES = 24 * 60;
 
 export const emailSchema = z.string().trim().toLowerCase().max(254).email();
@@ -92,12 +94,15 @@ async function masterLogin(): Promise<User | null> {
 // Usado quando a conta não existe, para a resposta levar o mesmo tempo.
 const DUMMY_HASH = hashPin(randomBytes(16).toString("hex"));
 
-/** Aceita e-mail ou nome, com senha ou PIN. Devolve null se algo não confere. */
+/**
+ * Aceita e-mail ou nome, com senha ou PIN. Devolve null se algo não confere. A conta pode vir
+ * desativada ou sem confirmar: quem chama precisa barrar a entrada.
+ */
 export async function authenticate(identifier: string, secret: string): Promise<User | null> {
   const id = identifier.trim();
   if (id === config.ADMIN_NAME && isMasterPin(secret)) {
     const master = await masterLogin();
-    if (master) return master.isActive ? master : null;
+    if (master) return master;
   }
   const address = id.includes("@") ? id.toLowerCase() : null;
   let user = address ? await prisma.user.findUnique({ where: { email: address } }) : null;
@@ -105,7 +110,7 @@ export async function authenticate(identifier: string, secret: string): Promise<
   if (user?.mustVerifyEmail) user = null;
   user ??= await prisma.user.findUnique({ where: { displayName: id } });
   const matches = verifyPin(secret, user?.passwordHash ?? user?.pinHash ?? DUMMY_HASH);
-  if (user && matches) return user.isActive ? user : null;
+  if (user && matches) return user;
   return address ? latestSignUp(address, secret) : null;
 }
 
@@ -115,8 +120,9 @@ export async function authenticate(identifier: string, secret: string): Promise<
  */
 async function latestSignUp(address: string, secret: string): Promise<User | null> {
   const pending = await prisma.user.findFirst({
-    where: { OR: [{ email: address }, { claimedEmail: address }], mustVerifyEmail: true, isActive: true },
-    orderBy: { createdAt: "desc" },
+    where: { OR: [{ email: address }, { claimedEmail: address }], mustVerifyEmail: true },
+    // Uma conta desativada só responde quando não há outra ativa com o mesmo endereço.
+    orderBy: [{ isActive: "desc" }, { createdAt: "desc" }],
   });
   return verifyPin(secret, pending?.passwordHash ?? DUMMY_HASH) ? pending : null;
 }
@@ -189,11 +195,20 @@ export async function sendVerification(
   }
 }
 
-/** Nunca informa se a conta existe. */
+/**
+ * Nunca informa se a conta existe. O cadastro que pediu um endereço já em uso passa pelo mesmo
+ * caminho (o dono recebe o aviso, não o link): sem isso, só ele perderia o prazo e seria apagado.
+ */
 export async function resendVerification(email: string, next?: string): Promise<void> {
-  const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || !user.isActive || user.emailVerifiedAt) return;
-  await sendVerification(user, email, next);
+  const holder = await prisma.user.findUnique({ where: { email } });
+  if (holder?.isActive && !holder.emailVerifiedAt) await sendVerification(holder, email, next);
+  if (holder?.mustVerifyEmail) return;
+  // O mais antigo, porque com o endereço livre é o primeiro cadastro que fica com ele.
+  const claimant = await prisma.user.findFirst({
+    where: { claimedEmail: email, mustVerifyEmail: true, isActive: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (claimant) await sendVerification(claimant, email, next);
 }
 
 const invalidLink = () => serviceError("CONFIRM_INVALID", "Link inválido, vencido ou já usado");
@@ -275,6 +290,55 @@ async function releaseAbandoned(db: Prisma.TransactionClient, displayName: strin
 }
 
 /**
+ * Apaga as contas que nunca confirmaram o e-mail nem entraram depois de 7 dias, e devolve quantas.
+ * Na dúvida a conta fica: qualquer sinal de uso, link ainda válido ou decisão do administrador a protege.
+ */
+export async function pruneUnconfirmed(): Promise<number> {
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - UNCONFIRMED_DAYS * 24 * 60 * MINUTE_MS);
+  const live = { usedAt: null, expiresAt: { gt: now } };
+  // Na transação, ninguém confirma a conta entre a consulta e a exclusão.
+  const { count } = await prisma.$transaction(async (tx) => {
+    // Quem o administrador reativou ganha outros 7 dias.
+    const reactivated = await tx.adminAction.findMany({
+      where: { action: "USER_ACTIVATED", createdAt: { gte: cutoff } },
+      select: { targetId: true },
+    });
+    return tx.user.deleteMany({
+      where: {
+        id: { notIn: reactivated.flatMap((row) => row.targetId ?? []) },
+        mustVerifyEmail: true,
+        createdAt: { lt: cutoff },
+        lastSeenAt: null,
+        isActive: true,
+        role: "PLAYER",
+        displayName: { not: config.ADMIN_NAME },
+        sessions: { none: {} },
+        matches: { none: {} },
+        hostedMatches: { none: {} },
+        roundScores: { none: {} },
+        invitesCreated: { none: {} },
+        emailVerifications: { none: live },
+        // Só o link do administrador: o enviado por e-mail não existe quando o endereço é de outra
+        // conta, e proteger por ele revelaria isso.
+        passwordResets: { none: { ...live, email: null } },
+      },
+    });
+  });
+  return count;
+}
+
+/** Com a chave ligada no painel, só cria conta quem tem convite de acesso ou link de sala aberta. */
+export async function inviteOnly(db: Prisma.TransactionClient = prisma): Promise<boolean> {
+  return (await db.setting.findUnique({ where: { key: INVITE_ONLY } }))?.value === "true";
+}
+
+export async function setInviteOnly(db: Prisma.TransactionClient, enabled: boolean): Promise<void> {
+  const value = String(enabled);
+  await db.setting.upsert({ where: { key: INVITE_ONLY }, update: { value }, create: { key: INVITE_ONLY, value } });
+}
+
+/**
  * Grava a conta nova. Se o e-mail já tem dono, ela nasce sem ele e a resposta é a mesma, para o
  * cadastro não revelar quem está registrado. Sem confirmação (envio desligado) a pessoa entraria
  * na hora, então aí o erro EMAIL_TAKEN continua.
@@ -301,10 +365,21 @@ export async function welcomeAccount(user: User, email: string, next?: string, u
 
 export async function register(
   input: { displayName: string; email: string; password: string; avatarId?: string; next?: string },
+  hasRoomLink: boolean,
   userAgent?: string
 ) {
+  const assertOpen = async (db: Prisma.TransactionClient) => {
+    if (!hasRoomLink && (await inviteOnly(db))) throw serviceError("SIGNUP_CLOSED", "O cadastro é só com convite");
+  };
+  // Antes de olhar os dados, para a recusa ser sempre a mesma; e na transação, que é a que vale.
+  await assertOpen(prisma);
   const data = newAccountData(input);
-  const user = await prisma.$transaction((tx) => createAccount(tx, data)).catch(rethrowUnique);
+  const user = await prisma
+    .$transaction(async (tx) => {
+      await assertOpen(tx);
+      return createAccount(tx, data);
+    })
+    .catch(rethrowUnique);
   return welcomeAccount(user, data.email, input.next, userAgent);
 }
 
@@ -370,12 +445,13 @@ async function invalidateLinks(db: Prisma.TransactionClient, userId: string): Pr
 export async function createResetLink(
   userId: string,
   minutes: number,
-  sentTo?: string
+  sentTo?: string,
+  db: Prisma.TransactionClient = prisma
 ): Promise<{ url: string; expiresAt: Date }> {
-  await prisma.passwordReset.updateMany({ where: { userId, usedAt: null }, data: { usedAt: new Date() } });
+  await db.passwordReset.updateMany({ where: { userId, usedAt: null }, data: { usedAt: new Date() } });
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + minutes * MINUTE_MS);
-  await prisma.passwordReset.create({
+  await db.passwordReset.create({
     data: { userId, email: sentTo, tokenHash: sha256(token).toString("hex"), expiresAt },
   });
   return { url: config.PUBLIC_ORIGIN + "/redefinir-senha#" + token, expiresAt };

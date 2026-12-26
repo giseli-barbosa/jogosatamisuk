@@ -15,6 +15,7 @@ const ROUTES: [string, string][] = [
   ["get", "/admin/matches"], ["get", "/admin/invites"], ["post", "/admin/invites"],
   ["post", "/admin/invites/x/revoke"], ["post", "/admin/users/x/status"], ["post", "/admin/users/x/role"],
   ["post", "/admin/users/x/reset-link"], ["post", "/admin/users/x/release"], ["post", "/admin/rooms/ABCDEF/close"],
+  ["get", "/admin/actions"], ["post", "/admin/invite-only"],
 ];
 
 test("usuário comum e visitante não acessam nenhuma rota do painel; admin acessa", async () => {
@@ -63,7 +64,7 @@ test("desativar derruba a sessão, tira da sala e impede o login; ativar devolve
   assert.equal((await app.get("/auth/me", cookie)).status, 401);
   assert.equal((await app.get("/rooms/" + code)).body.data.room.players, 0);
   const login = () => app.post("/auth/login", { identifier: email, password });
-  assert.equal((await login()).status, 401);
+  assert.equal((await login()).body.error.code, "ACCOUNT_DISABLED");
   await app.post(`/admin/users/${id}/status`, { isActive: true }, admin);
   assert.equal((await login()).status, 200);
 });

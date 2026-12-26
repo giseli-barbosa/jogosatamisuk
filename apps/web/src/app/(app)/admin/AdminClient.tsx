@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { getOverview } from "@/lib/api";
+import ActionsTab from "./ActionsTab";
 import InvitesTab from "./InvitesTab";
 import MatchesTab from "./MatchesTab";
 import RoomsTab from "./RoomsTab";
@@ -13,6 +14,7 @@ const TABS = [
   { id: "salas", label: "Salas ao vivo", Panel: RoomsTab },
   { id: "partidas", label: "Partidas", Panel: MatchesTab },
   { id: "convites", label: "Convites", Panel: InvitesTab },
+  { id: "registro", label: "Registro", Panel: ActionsTab },
 ] as const;
 
 export default function AdminClient() {

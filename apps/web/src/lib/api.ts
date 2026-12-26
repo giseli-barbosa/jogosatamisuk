@@ -33,6 +33,7 @@ export interface AdminUser {
   isMaster: boolean;
   role: "ADMIN" | "PLAYER";
   isActive: boolean;
+  deactivationReason: string | null;
   createdAt: string;
   lastSeenAt: string | null;
 }
@@ -70,6 +71,15 @@ export interface AdminOverview {
   openRooms: number;
   matchesToday: number;
   emailEnabled: boolean;
+}
+
+export interface AdminAction {
+  id: string;
+  actorName: string;
+  action: string;
+  targetName: string | null;
+  detail: string | null;
+  createdAt: string;
 }
 
 export interface Account {
@@ -176,6 +186,11 @@ export function register(input: {
   return apiPost("auth/register", input);
 }
 
+/** Se qualquer pessoa pode criar conta, sem convite nem link de sala. */
+export async function signupOpen(): Promise<boolean> {
+  return (await apiGet<{ open: boolean }>("auth/signup")).open;
+}
+
 /** De quem é a conta que o link confirma. */
 export function describeConfirmation(token: string): Promise<{ displayName: string }> {
   return apiPost("auth/confirm-email/info", { token });
@@ -258,12 +273,20 @@ export async function revokeInvite(id: string): Promise<void> {
   await apiPost<Record<string, never>>(`admin/invites/${id}/revoke`);
 }
 
+export async function setInviteOnly(enabled: boolean): Promise<void> {
+  await apiPost("admin/invite-only", { enabled });
+}
+
+export function listActions(page: number): Promise<{ actions: AdminAction[]; pages: number }> {
+  return apiGet("admin/actions?page=" + page);
+}
+
 export function listUsers(query = ""): Promise<{ users: AdminUser[]; total: number }> {
   return apiGet("admin/users" + (query ? "?q=" + encodeURIComponent(query) : ""));
 }
 
-export async function setUserActive(id: string, isActive: boolean): Promise<void> {
-  await apiPost(`admin/users/${id}/status`, { isActive });
+export async function setUserActive(id: string, isActive: boolean, reason?: string): Promise<void> {
+  await apiPost(`admin/users/${id}/status`, { isActive, reason });
 }
 
 export async function setUserRole(id: string, role: AdminUser["role"]): Promise<void> {
