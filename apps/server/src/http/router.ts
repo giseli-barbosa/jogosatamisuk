@@ -69,6 +69,22 @@ function sendNewAccount(res: Response, result: Awaited<ReturnType<typeof account
   res.json({ ok: true, data: { user: publicUser(user), confirmEmail: session === null, emailSent } });
 }
 
+/** O link da sala vem em "next", o mesmo que devolve a pessoa a ela depois do cadastro. */
+function hasRoomLink(next?: string): boolean {
+  const code = next?.match(/^\/(?:entrar|sala)\/([a-z0-9]+)/i)?.[1];
+  return code !== undefined && rooms.get(code.toUpperCase()) !== undefined;
+}
+
+/** Se dá para criar conta agora, com ou sem o link de sala em "next". */
+api.get(
+  "/auth/signup",
+  limitByIp(60),
+  wrap(async (req, res) => {
+    const open = hasRoomLink(accounts.nextSchema.parse(req.query.next)) || !(await accounts.inviteOnly());
+    res.json({ ok: true, data: { open } });
+  })
+);
+
 api.post(
   "/auth/register",
   authLimiter,
@@ -77,7 +93,7 @@ api.post(
     const parsed = accountSchema.extend({ next: accounts.nextSchema }).safeParse(req.body);
     if (!parsed.success) return failField(res, parsed.error);
     try {
-      sendNewAccount(res, await accounts.register(parsed.data, req.headers["user-agent"]));
+      sendNewAccount(res, await accounts.register(parsed.data, hasRoomLink(parsed.data.next), req.headers["user-agent"]));
     } catch (error) {
       failKnown(res, error);
     }
@@ -184,6 +200,11 @@ api.post(
     }
     failedLogins.clear(key);
     // Só chega aqui quem acertou a senha, então dizer o motivo não revela contas a estranhos.
+    if (!user.isActive) {
+      const reason = user.deactivationReason ? " Motivo: " + user.deactivationReason : "";
+      fail(res, 403, "ACCOUNT_DISABLED", "Sua conta foi desativada pelo administrador." + reason);
+      return;
+    }
     if (user.mustVerifyEmail) {
       fail(res, 403, "EMAIL_UNVERIFIED");
       return;

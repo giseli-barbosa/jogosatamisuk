@@ -1,11 +1,13 @@
 // Painel administrativo. Todas as rotas exigem sessão de administrador.
 import { Router } from "express";
 import { z } from "zod";
+import type { User } from "@prisma/client";
 import { prisma } from "../db/client";
 import { config } from "../config";
 import * as invites from "../services/invite.service";
+import { logAction } from "../services/action.service";
 import { revokeUserSessions } from "../services/auth.service";
-import { ADMIN_RESET_MINUTES, createResetLink, isMasterAccount } from "../services/account.service";
+import { ADMIN_RESET_MINUTES, createResetLink, isMasterAccount, setInviteOnly } from "../services/account.service";
 import { mailEnabled } from "../services/mail.service";
 import { disconnectUser, getIo } from "../realtime/hub";
 import { rooms } from "../realtime/rooms/RoomManager";
@@ -13,6 +15,7 @@ import { fail, requireAdmin, requireSession, wrap, type AuthedRequest } from "./
 
 const MAX_USERS = 200;
 const MAX_MATCHES = 50;
+const ACTIONS_PER_PAGE = 50;
 const DAY_MS = 86_400_000;
 
 export const adminRouter = Router();
@@ -51,7 +54,13 @@ adminRouter.post(
       })
       .safeParse(req.body);
     if (!parsed.success) return fail(res, 400, "INVALID_BODY");
-    const invite = await invites.createInvite((req as AuthedRequest).user.id, parsed.data);
+    const { user } = req as AuthedRequest;
+    const invite = await prisma.$transaction(async (tx) => {
+      const created = await invites.createInvite(tx, user.id, parsed.data);
+      const detail = `usos: ${created.maxUses}` + (parsed.data.hours ? `, validade: ${parsed.data.hours} h` : "");
+      await logAction(tx, user, "INVITE_CREATED", { id: created.id, name: created.label, detail });
+      return created;
+    });
     res.json({ ok: true, data: { invite, url: config.PUBLIC_ORIGIN + "/convite/" + invite.token } });
   })
 );
@@ -59,8 +68,46 @@ adminRouter.post(
 adminRouter.post(
   "/invites/:id/revoke",
   wrap(async (req, res) => {
-    if (!(await invites.revokeInvite(req.params.id))) return fail(res, 404, "INVITE_NOT_FOUND");
+    const { id } = req.params;
+    const revoked = await prisma.$transaction(async (tx) => {
+      if (!(await invites.revokeInvite(tx, id))) return false;
+      const { label } = await tx.invite.findUniqueOrThrow({ where: { id } });
+      await logAction(tx, (req as AuthedRequest).user, "INVITE_REVOKED", { id, name: label });
+      return true;
+    });
+    if (!revoked) return fail(res, 404, "INVITE_NOT_FOUND");
     res.json({ ok: true, data: { revoked: true } });
+  })
+);
+
+adminRouter.post(
+  "/invite-only",
+  wrap(async (req, res) => {
+    const parsed = z.object({ enabled: z.boolean() }).safeParse(req.body);
+    if (!parsed.success) return fail(res, 400, "INVALID_BODY");
+    const { enabled } = parsed.data;
+    await prisma.$transaction(async (tx) => {
+      await setInviteOnly(tx, enabled);
+      await logAction(tx, (req as AuthedRequest).user, enabled ? "SIGNUP_CLOSED" : "SIGNUP_OPENED");
+    });
+    res.json({ ok: true, data: { enabled } });
+  })
+);
+
+adminRouter.get(
+  "/actions",
+  wrap(async (req, res) => {
+    const page = z.coerce.number().int().min(1).max(100_000).catch(1).parse(req.query.page);
+    const [total, actions] = await Promise.all([
+      prisma.adminAction.count(),
+      prisma.adminAction.findMany({
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * ACTIONS_PER_PAGE,
+        take: ACTIONS_PER_PAGE,
+        select: { id: true, actorName: true, action: true, targetName: true, detail: true, createdAt: true },
+      }),
+    ]);
+    res.json({ ok: true, data: { actions, pages: Math.max(1, Math.ceil(total / ACTIONS_PER_PAGE)) } });
   })
 );
 
@@ -84,6 +131,7 @@ adminRouter.get(
           claimedEmail: true,
           role: true,
           isActive: true,
+          deactivationReason: true,
           createdAt: true,
           lastSeenAt: true,
         },
@@ -100,6 +148,7 @@ const targetUser = wrap(async (req, res, next) => {
   if (!target) return fail(res, 404, "USER_NOT_FOUND");
   if (isMasterAccount(target)) return fail(res, 409, "MASTER_ACCOUNT");
   if (target.id === (req as unknown as AuthedRequest).user.id) return fail(res, 409, "OWN_ACCOUNT");
+  res.locals.target = target;
   next();
 });
 
@@ -107,17 +156,25 @@ adminRouter.post(
   "/users/:id/status",
   targetUser,
   wrap(async (req, res) => {
-    const parsed = z.object({ isActive: z.boolean() }).safeParse(req.body);
+    const parsed = z
+      .object({ isActive: z.boolean(), reason: z.string().trim().max(200).optional() })
+      .safeParse(req.body);
     if (!parsed.success) return fail(res, 400, "INVALID_BODY");
-    const { id } = req.params;
-    await prisma.user.update({ where: { id }, data: { isActive: parsed.data.isActive } });
-    if (!parsed.data.isActive) {
+    const { id, displayName: name } = res.locals.target as User;
+    const { isActive } = parsed.data;
+    const reason = isActive ? null : parsed.data.reason || null;
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id }, data: { isActive, deactivationReason: reason } });
+      const action = isActive ? "USER_ACTIVATED" : "USER_DEACTIVATED";
+      await logAction(tx, (req as AuthedRequest).user, action, { id, name, detail: reason });
+    });
+    if (!isActive) {
       await revokeUserSessions(id);
       const io = getIo();
       if (io) rooms.leave(io, id);
       disconnectUser(id);
     }
-    res.json({ ok: true, data: { isActive: parsed.data.isActive } });
+    res.json({ ok: true, data: { isActive } });
   })
 );
 
@@ -127,8 +184,14 @@ adminRouter.post(
   wrap(async (req, res) => {
     const parsed = z.object({ role: z.enum(["ADMIN", "PLAYER"]) }).safeParse(req.body);
     if (!parsed.success) return fail(res, 400, "INVALID_BODY");
-    await prisma.user.update({ where: { id: req.params.id }, data: { role: parsed.data.role } });
-    res.json({ ok: true, data: { role: parsed.data.role } });
+    const { id, displayName: name } = res.locals.target as User;
+    const { role } = parsed.data;
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id }, data: { role } });
+      const action = role === "ADMIN" ? "USER_PROMOTED" : "USER_DEMOTED";
+      await logAction(tx, (req as AuthedRequest).user, action, { id, name });
+    });
+    res.json({ ok: true, data: { role } });
   })
 );
 
@@ -137,7 +200,11 @@ adminRouter.post(
   "/users/:id/release",
   targetUser,
   wrap(async (req, res) => {
-    await prisma.user.update({ where: { id: req.params.id }, data: { mustVerifyEmail: false } });
+    const { id, displayName: name } = res.locals.target as User;
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id }, data: { mustVerifyEmail: false } });
+      await logAction(tx, (req as AuthedRequest).user, "USER_RELEASED", { id, name });
+    });
     res.json({ ok: true, data: { released: true } });
   })
 );
@@ -146,7 +213,12 @@ adminRouter.post(
   "/users/:id/reset-link",
   targetUser,
   wrap(async (req, res) => {
-    res.json({ ok: true, data: await createResetLink(req.params.id, ADMIN_RESET_MINUTES) });
+    const { id, displayName: name } = res.locals.target as User;
+    const link = await prisma.$transaction(async (tx) => {
+      await logAction(tx, (req as AuthedRequest).user, "RESET_LINK_CREATED", { id, name });
+      return createResetLink(id, ADMIN_RESET_MINUTES, undefined, tx);
+    });
+    res.json({ ok: true, data: link });
   })
 );
 
@@ -172,8 +244,10 @@ adminRouter.post(
   "/rooms/:code/close",
   wrap(async (req, res) => {
     const io = getIo();
-    const closed = io ? await rooms.close(io, req.params.code.toUpperCase(), "ADMIN_CLOSED") : false;
+    const code = req.params.code.toUpperCase();
+    const closed = io ? await rooms.close(io, code, "ADMIN_CLOSED") : false;
     if (!closed) return fail(res, 404, "ROOM_NOT_FOUND");
+    await logAction(prisma, (req as AuthedRequest).user, "ROOM_CLOSED", { name: code });
     res.json({ ok: true, data: { closed: true } });
   })
 );

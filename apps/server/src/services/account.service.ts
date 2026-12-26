@@ -18,6 +18,8 @@ import { accountMailLimitReached, inTurn, MAILS_PER_HOUR, withMailSlot } from ".
 
 const MINUTE_MS = 60_000;
 const VERIFICATION_HOURS = 24;
+const UNCONFIRMED_DAYS = 7;
+const INVITE_ONLY = "inviteOnly";
 export const ADMIN_RESET_MINUTES = 24 * 60;
 
 export const emailSchema = z.string().trim().toLowerCase().max(254).email();
@@ -92,12 +94,15 @@ async function masterLogin(): Promise<User | null> {
 // Usado quando a conta não existe, para a resposta levar o mesmo tempo.
 const DUMMY_HASH = hashPin(randomBytes(16).toString("hex"));
 
-/** Aceita e-mail ou nome, com senha ou PIN. Devolve null se algo não confere. */
+/**
+ * Aceita e-mail ou nome, com senha ou PIN. Devolve null se algo não confere. A conta pode vir
+ * desativada ou sem confirmar: quem chama precisa barrar a entrada.
+ */
 export async function authenticate(identifier: string, secret: string): Promise<User | null> {
   const id = identifier.trim();
   if (id === config.ADMIN_NAME && isMasterPin(secret)) {
     const master = await masterLogin();
-    if (master) return master.isActive ? master : null;
+    if (master) return master;
   }
   const address = id.includes("@") ? id.toLowerCase() : null;
   let user = address ? await prisma.user.findUnique({ where: { email: address } }) : null;
@@ -105,7 +110,7 @@ export async function authenticate(identifier: string, secret: string): Promise<
   if (user?.mustVerifyEmail) user = null;
   user ??= await prisma.user.findUnique({ where: { displayName: id } });
   const matches = verifyPin(secret, user?.passwordHash ?? user?.pinHash ?? DUMMY_HASH);
-  if (user && matches) return user.isActive ? user : null;
+  if (user && matches) return user;
   return address ? latestSignUp(address, secret) : null;
 }
 
@@ -115,8 +120,9 @@ export async function authenticate(identifier: string, secret: string): Promise<
  */
 async function latestSignUp(address: string, secret: string): Promise<User | null> {
   const pending = await prisma.user.findFirst({
-    where: { OR: [{ email: address }, { claimedEmail: address }], mustVerifyEmail: true, isActive: true },
-    orderBy: { createdAt: "desc" },
+    where: { OR: [{ email: address }, { claimedEmail: address }], mustVerifyEmail: true },
+    // Uma conta desativada só responde quando não há outra ativa com o mesmo endereço.
+    orderBy: [{ isActive: "desc" }, { createdAt: "desc" }],
   });
   return verifyPin(secret, pending?.passwordHash ?? DUMMY_HASH) ? pending : null;
 }
@@ -275,6 +281,46 @@ async function releaseAbandoned(db: Prisma.TransactionClient, displayName: strin
 }
 
 /**
+ * Apaga as contas que nunca confirmaram o e-mail nem entraram depois de 7 dias, e devolve quantas.
+ * Na dúvida a conta fica: qualquer sinal de uso, link ainda válido ou decisão do administrador a protege.
+ */
+export async function pruneUnconfirmed(): Promise<number> {
+  const now = new Date();
+  const live = { usedAt: null, expiresAt: { gt: now } };
+  // Na transação, ninguém confirma a conta entre a consulta e a exclusão.
+  const { count } = await prisma.$transaction((tx) =>
+    tx.user.deleteMany({
+      where: {
+        mustVerifyEmail: true,
+        createdAt: { lt: new Date(now.getTime() - UNCONFIRMED_DAYS * 24 * 60 * MINUTE_MS) },
+        lastSeenAt: null,
+        isActive: true,
+        role: "PLAYER",
+        displayName: { not: config.ADMIN_NAME },
+        sessions: { none: {} },
+        matches: { none: {} },
+        hostedMatches: { none: {} },
+        roundScores: { none: {} },
+        invitesCreated: { none: {} },
+        emailVerifications: { none: live },
+        passwordResets: { none: live },
+      },
+    })
+  );
+  return count;
+}
+
+/** Com a chave ligada no painel, só cria conta quem tem convite de acesso ou link de sala aberta. */
+export async function inviteOnly(db: Prisma.TransactionClient = prisma): Promise<boolean> {
+  return (await db.setting.findUnique({ where: { key: INVITE_ONLY } }))?.value === "true";
+}
+
+export async function setInviteOnly(db: Prisma.TransactionClient, enabled: boolean): Promise<void> {
+  const value = String(enabled);
+  await db.setting.upsert({ where: { key: INVITE_ONLY }, update: { value }, create: { key: INVITE_ONLY, value } });
+}
+
+/**
  * Grava a conta nova. Se o e-mail já tem dono, ela nasce sem ele e a resposta é a mesma, para o
  * cadastro não revelar quem está registrado. Sem confirmação (envio desligado) a pessoa entraria
  * na hora, então aí o erro EMAIL_TAKEN continua.
@@ -301,10 +347,16 @@ export async function welcomeAccount(user: User, email: string, next?: string, u
 
 export async function register(
   input: { displayName: string; email: string; password: string; avatarId?: string; next?: string },
+  hasRoomLink: boolean,
   userAgent?: string
 ) {
   const data = newAccountData(input);
-  const user = await prisma.$transaction((tx) => createAccount(tx, data)).catch(rethrowUnique);
+  const user = await prisma
+    .$transaction(async (tx) => {
+      if (!hasRoomLink && (await inviteOnly(tx))) throw serviceError("SIGNUP_CLOSED", "O cadastro é só com convite");
+      return createAccount(tx, data);
+    })
+    .catch(rethrowUnique);
   return welcomeAccount(user, data.email, input.next, userAgent);
 }
 
@@ -370,12 +422,13 @@ async function invalidateLinks(db: Prisma.TransactionClient, userId: string): Pr
 export async function createResetLink(
   userId: string,
   minutes: number,
-  sentTo?: string
+  sentTo?: string,
+  db: Prisma.TransactionClient = prisma
 ): Promise<{ url: string; expiresAt: Date }> {
-  await prisma.passwordReset.updateMany({ where: { userId, usedAt: null }, data: { usedAt: new Date() } });
+  await db.passwordReset.updateMany({ where: { userId, usedAt: null }, data: { usedAt: new Date() } });
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + minutes * MINUTE_MS);
-  await prisma.passwordReset.create({
+  await db.passwordReset.create({
     data: { userId, email: sentTo, tokenHash: sha256(token).toString("hex"), expiresAt },
   });
   return { url: config.PUBLIC_ORIGIN + "/redefinir-senha#" + token, expiresAt };
