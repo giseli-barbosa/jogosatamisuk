@@ -1,6 +1,6 @@
 // apps/server/src/services/match.service.ts
 import type { Server, Socket } from "socket.io";
-import { S2C, type PlayerSeat } from "@jogos/shared";
+import { S2C, type PlayerSeat, type RoundForceEndPayload } from "@jogos/shared";
 import { prisma } from "../db/client";
 import { registry } from "../engine/PluginRegistry";
 import { makeContext } from "../engine/GameContext";
@@ -271,11 +271,13 @@ class MatchService {
     if (result.roundOver) void this.endRound(io, room);
   }
 
-  /** Devolve `false` se não há rodada para encerrar: a atual já foi contada, ou a partida está acabando. */
-  forceEndRound(io: Server, room: Room): boolean {
+  /** Devolve `false` se a rodada ou a fase que o anfitrião via já passou, ou se a partida está acabando. */
+  forceEndRound(io: Server, room: Room, seen: RoundForceEndPayload): boolean {
     const match = room.match;
     const plugin = this.pluginOf(room);
     if (!match || match.closing || match.roundCounted || room.phase !== "PLAYING") return false;
+    // Só o Stop tem fases.
+    if (seen.roundIndex !== match.roundIndex || seen.phase !== (match.state as { phase?: string }).phase) return false;
     if (!plugin || !plugin.onTimer) {
       void this.endRound(io, room);
       return true;

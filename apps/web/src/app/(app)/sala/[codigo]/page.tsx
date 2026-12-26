@@ -221,7 +221,7 @@ export default function SalaPage({ params, searchParams }: {
   const round = game
     ? {
         index: game.roundIndex,
-        answering: game.state?.phase === "ANSWERING",
+        phase: game.state?.phase,
         over: game.roundCounted === true || game.state?.finished === true,
       }
     : null;

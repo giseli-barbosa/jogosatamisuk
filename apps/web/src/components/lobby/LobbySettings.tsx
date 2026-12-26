@@ -243,8 +243,8 @@ export function clearRoomTheme(target?: HTMLElement | null): void {
 
 export interface LobbySettingsProps {
   room: RoomSnapshot;
-  /** Rodada na mesa. `answering`: Stop ainda sendo preenchido. `over`: os pontos já foram contados. */
-  round: { index: number; answering: boolean; over: boolean } | null;
+  /** Rodada na mesa. `phase`: só no Stop. `over`: os pontos já foram contados. */
+  round: { index: number; phase?: string; over: boolean } | null;
   me: string | null;
   rules: RoomSettingsControl;
   /** Fica `true` enquanto a lista de categorias digitada não for a da sala. */
@@ -481,12 +481,17 @@ export default function LobbySettings({ room, round, me, rules, unsaved, onEmit,
         <div className="mt-3 flex flex-wrap gap-2">
           {round && (
             <ConfirmButton
-              // Se a rodada muda entre os dois cliques, a confirmação recomeça.
-              key={round.index + "-" + round.answering + "-" + round.over}
               label="Encerrar rodada"
-              confirmLabel={round.answering ? "Parar e ir para a revisão?" : "Encerrar e contar os pontos?"}
-              disabled={busy || round.over}
-              onConfirm={() => void emit(C2S.ROUND_FORCE_END, {}, round.answering ? "Respostas encerradas." : "Rodada encerrada.")}
+              confirmLabel={round.phase === "ANSWERING" ? "Parar e ir para a revisão?" : "Encerrar e contar os pontos?"}
+              // Sem `busy`: desligar o botão durante o envio tiraria dele o foco do teclado.
+              disabled={round.over}
+              onConfirm={() =>
+                void emit(
+                  C2S.ROUND_FORCE_END,
+                  { roundIndex: round.index, phase: round.phase },
+                  round.phase === "ANSWERING" ? "Respostas encerradas." : "Rodada encerrada."
+                )
+              }
             />
           )}
           <ConfirmButton

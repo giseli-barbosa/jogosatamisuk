@@ -94,11 +94,12 @@ O anfitrião tem "Encerrar rodada" ao lado de "Encerrar partida". Encerrar a rod
 encerrar a partida anula tudo, a não ser que a última rodada já tenha sido contada. No Stop, o primeiro uso
 para o preenchimento e abre a revisão, e o segundo encerra a revisão. A Memória tem uma rodada só, então a
 partida termina junto. Depois de a rodada ser contada, o botão fica desligado e o servidor recusa o pedido
-com `ROUND_OVER`.
+com `ROUND_OVER`. O mesmo vale se a rodada mudou de fase enquanto o pedido estava a caminho: um STOP de última
+hora não faz o anfitrião acabar com a revisão sem querer. Na Memória, o par já virado conta.
 
 ## Letra do Stop
 
-A letra não se repete na sala até as 19 saírem, mesmo de uma partida para outra. É a mesma lista que evita
+A letra não se repete na sala até as 19 saírem, mesmo de uma partida para outra, e nunca na mesma partida. É a mesma lista que evita
 repetir palavras na Forca.
 
 ## Queda do servidor

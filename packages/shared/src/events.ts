@@ -75,7 +75,8 @@ export const gameStartSchema = z.object({ solo: z.boolean().optional() });
 export const gameActionSchema = z.object({
   action: z.object({ type: z.string().min(1) }).passthrough(),
 });
-export const roundForceEndSchema = emptyPayloadSchema;
+/** O que o anfitrião via ao pedir. Se a mesa já passou para outra rodada ou fase, o pedido não vale. */
+export const roundForceEndSchema = z.object({ roundIndex: z.number().int(), phase: z.string().optional() });
 export const matchEndSchema = emptyPayloadSchema;
 export const matchRestartSchema = gameStartSchema;
 

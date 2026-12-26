@@ -414,12 +414,12 @@ test("todos com zero ponto: ninguém vence nem ganha medalha de vitória", async
 test("só o anfitrião encerra a rodada, e o pedido é recusado quando ela já foi contada", async () => {
   const { host, people } = await table("forca", 1, { rounds: 2 });
   await start(people);
-  assert.equal((await emit(people[1].socket, "round:forceEnd")).error.code, "HOST_ONLY");
-  assert.equal((await emit(host.socket, "round:forceEnd")).ok, true);
+  assert.equal((await emit(people[1].socket, "round:forceEnd", { roundIndex: 1 })).error.code, "HOST_ONLY");
+  assert.equal((await emit(host.socket, "round:forceEnd", { roundIndex: 1 })).ok, true);
   await until(() => host.seen.rounds.length === 1, "rodada encerrada");
   const { version, totals } = host.seen.game;
   await wait(600);
-  assert.equal((await emit(host.socket, "round:forceEnd")).error?.code, "ROUND_OVER");
+  assert.equal((await emit(host.socket, "round:forceEnd", { roundIndex: 1 })).error?.code, "ROUND_OVER");
   await wait(100);
   assert.equal(host.seen.rounds.length, 1);
   assert.deepEqual([host.seen.game.version, host.seen.game.totals], [version, totals]);
@@ -428,12 +428,23 @@ test("só o anfitrião encerra a rodada, e o pedido é recusado quando ela já f
 test("no Stop, encerrar a rodada abre a revisão; encerrar de novo conta os pontos", async () => {
   const { host, people } = await table("stop", 1);
   await start(people);
-  assert.equal((await emit(host.socket, "round:forceEnd")).ok, true);
+  assert.equal((await emit(host.socket, "round:forceEnd", { roundIndex: 1, phase: "ANSWERING" })).ok, true);
   await until(() => host.seen.game.state.phase === "REVIEW", "revisão");
   assert.equal(host.seen.rounds.length, 0);
   await wait(600);
-  assert.equal((await emit(host.socket, "round:forceEnd")).ok, true);
+  assert.equal((await emit(host.socket, "round:forceEnd", { roundIndex: 1, phase: "REVIEW" })).ok, true);
   await until(() => host.seen.rounds.length === 1, "rodada contada");
+});
+
+test("encerrar a rodada vale para o que o anfitrião via: um STOP no caminho não acaba com a revisão", async () => {
+  const { host, people } = await table("stop", 1, { minAnswers: 0 });
+  await start(people);
+  assert.equal((await act(people[1], { type: "callStop" })).ok, true);
+  assert.equal((await emit(host.socket, "round:forceEnd", { roundIndex: 1, phase: "ANSWERING" })).error?.code, "ROUND_OVER");
+  await wait(600);
+  assert.equal((await emit(host.socket, "round:forceEnd", { roundIndex: 2, phase: "REVIEW" })).error?.code, "ROUND_OVER");
+  assert.equal(host.seen.rounds.length, 0);
+  assert.deepEqual([host.seen.game.state.phase, host.seen.game.state.finished], ["REVIEW", false]);
 });
 
 test("a mesa da Memória nunca passa de 6 lugares", async () => {
