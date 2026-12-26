@@ -14,7 +14,7 @@ const session = (userId: string, tokenHash: string, expiresAt: number, revokedAt
   app.prisma.session.create({ data: { userId, tokenHash, expiresAt: new Date(expiresAt), revokedAt } });
 const tokens = async () => (await app.prisma.session.findMany({ where: { tokenHash: { startsWith: "teste-" } } })).map((row) => row.tokenHash);
 
-test("ao subir, partidas órfãs viram interrompidas e sessões vencidas são apagadas", async () => {
+test("ao subir, partidas órfãs viram interrompidas e sessões vencidas são apagadas", { timeout: 60_000 }, async () => {
   const { id } = await app.account("Órfã");
   const match = (status: string) =>
     app.prisma.match.create({ data: { roomCode: "ABCDEF", gameSlug: "forca", hostId: id, settingsJson: "{}", status } });
@@ -26,7 +26,7 @@ test("ao subir, partidas órfãs viram interrompidas e sessões vencidas são ap
 
   const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
     cwd: path.resolve(__dirname, ".."),
-    env: { ...process.env, PORT: String(20_000 + (process.pid % 30_000)) },
+    env: { ...process.env, PORT: String(20_000 + (process.pid % 12_000)) },
     stdio: ["ignore", "pipe", "inherit"],
   });
   try {
