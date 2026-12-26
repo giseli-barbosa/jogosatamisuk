@@ -25,7 +25,6 @@ export async function startServer(env: Record<string, string> = {}) {
     NODE_ENV: "test",
     DATABASE_URL: "file:" + path.join(dir, "test.db").replace(/\\/g, "/"),
     PUBLIC_ORIGIN: ORIGIN,
-    SESSION_SECRET: "segredo-somente-para-testes",
     ADMIN_NAME: ADMIN.name,
     ADMIN_PIN: ADMIN.pin,
     TOKEN_TTL_DAYS: "30",

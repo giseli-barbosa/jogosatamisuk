@@ -17,8 +17,4 @@ export const GAME_BOARDS: Record<string, ComponentType<GameBoardProps>> = {
   memoria: MemoriaBoard,
 };
 
-export function getBoard(gameSlug: string): ComponentType<GameBoardProps> | null {
-  return GAME_BOARDS[gameSlug] ?? null;
-}
-
 export default GAME_BOARDS;

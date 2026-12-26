@@ -178,10 +178,6 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
     const onTheme = (payload: ThemeChangedPayload) => {
       setRoom((prev) => (prev ? Object.assign({}, prev, { themeId: payload.themeId }) : prev));
     };
-    const onSnapshot = (payload: RoomSnapshot) => {
-      setRoom(payload);
-      setLoading(false);
-    };
     const onClosed = (payload: RoomClosedPayload) => {
       closedRef.current = true;
       joinedRef.current = false;
@@ -220,7 +216,6 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
     socket.on(S2C.LOBBY_UPDATED, onLobby);
     socket.on(S2C.PRESENCE_UPDATED, onPresence);
     socket.on(S2C.THEME_CHANGED, onTheme);
-    socket.on(S2C.ROOM_SNAPSHOT, onSnapshot);
     socket.on(S2C.ROOM_CLOSED, onClosed);
     socket.on(S2C.GAME_STARTED, onGameStarted);
     socket.on(S2C.MATCH_ENDED, onMatchEnded);
@@ -239,7 +234,6 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
       socket.off(S2C.LOBBY_UPDATED, onLobby);
       socket.off(S2C.PRESENCE_UPDATED, onPresence);
       socket.off(S2C.THEME_CHANGED, onTheme);
-      socket.off(S2C.ROOM_SNAPSHOT, onSnapshot);
       socket.off(S2C.ROOM_CLOSED, onClosed);
       socket.off(S2C.GAME_STARTED, onGameStarted);
       socket.off(S2C.MATCH_ENDED, onMatchEnded);

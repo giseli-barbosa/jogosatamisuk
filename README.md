@@ -2,7 +2,7 @@
 
 Plataforma privada/familiar de jogos multiplayer em tempo real, pensada para
 publicação em **jogos.atamis.uk** e alojamento em Docker no mesmo servidor do
-Gamão dos Mestres (subdomínio ainda por confirmar em definitivo).
+Gamão dos Mestres.
 
 > README escrito pela Palma (assistente da Giseli) ao montar o repositório, a
 > partir da arquitetura definida na conversa do Qwen «Arquitetura Web
@@ -103,13 +103,11 @@ Antes de atualizar o servidor, e para voltar atrás: [docs/DEPLOY.md](docs/DEPLO
 
 ## Estado e próximos passos
 
-1. Montar e testar o monorepo de ponta a ponta, começando pelo **Stop**.
-2. Confirmar o subdomínio (provável `jogos.atamis.uk`), evitar conflitos de
-   portas/processos com o Gamão dos Mestres, reverse proxy com WebSockets para
-   o Socket.IO, HTTPS e variáveis de ambiente próprias.
-3. Instalar em Docker no servidor quando estiver pronto. Até lá, este
-   repositório é a casa do código; qualquer máquina é apenas ferramenta de
-   desenvolvimento.
+Os três jogos, as contas e o painel funcionam. Como atualizar o site: [docs/DEPLOY.md](docs/DEPLOY.md).
+O que falta: [docs/AVALIACAO.md](docs/AVALIACAO.md) e [docs/PROPOSTA-ADMIN.md](docs/PROPOSTA-ADMIN.md).
+
+A cada pull request, o GitHub roda testes, tipos, build e a construção das imagens Docker
+(`.github/workflows/verificacao.yml`).
 
 ## Origem dos arquivos
 

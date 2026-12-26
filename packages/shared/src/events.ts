@@ -24,7 +24,6 @@ export const C2S = {
 } as const;
 
 export const S2C = {
-  ROOM_SNAPSHOT: "room:snapshot",
   LOBBY_UPDATED: "lobby:updated",
   PRESENCE_UPDATED: "presence:updated",
   THEME_CHANGED: "theme:changed",
