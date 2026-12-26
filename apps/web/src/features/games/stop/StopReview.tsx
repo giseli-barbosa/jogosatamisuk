@@ -37,6 +37,7 @@ export function StopReview({ state, me, act }: StopReviewProps) {
   const voting: string[] = Array.isArray(state.voting) ? state.voting : [];
   const done: string[] = Array.isArray(state.done) ? state.done : [];
   const finished = state.finished === true;
+  const solo = players.length === 1;
   const canVote = state.canVote === true && !finished;
   const doneMe = me !== null && done.includes(me);
   const waiting = canVote
@@ -46,6 +47,7 @@ export function StopReview({ state, me, act }: StopReviewProps) {
   let notice = "Os jogadores estão conferindo as palavras.";
   if (finished) notice = "Resultado da rodada";
   else if (waiting > 0) notice = waiting === 1 ? "1 palavra espera o seu voto" : waiting + " palavras esperam o seu voto";
+  else if (solo) notice = "Treino: confira as suas palavras.";
   else if (canVote) notice = "Alguma palavra não vale? Conteste.";
 
   const wordOf = (userId: string, category: string) => String(state.answers?.[userId]?.[category] ?? "");
@@ -181,14 +183,17 @@ export function StopReview({ state, me, act }: StopReviewProps) {
           >
             {doneMe ? "Esperando os outros" : "Pronto, já conferi"}
           </button>
-          <span className="text-xs opacity-75">
-            {done.filter((id) => voting.includes(id)).length} de {voting.length} prontos
-          </span>
+          {!solo && (
+            <span className="text-xs opacity-75">
+              {done.filter((id) => voting.includes(id)).length} de {voting.length} prontos
+            </span>
+          )}
         </div>
       )}
       <p className="text-xs opacity-75">
-        A palavra cai com mais “Não vale” do que “Vale” e pelo menos 2 votos contra (1, se só uma pessoa puder votar).
-        Pontos: 10 única, 5 repetida, 0 vazia ou anulada.
+        {solo
+          ? "Sem oponente não há contestação: cada palavra preenchida vale 10 pontos."
+          : "A palavra cai com mais “Não vale” do que “Vale” e pelo menos 2 votos contra (1, se só uma pessoa puder votar). Pontos: 10 única, 5 repetida, 0 vazia ou anulada."}
       </p>
     </div>
   );

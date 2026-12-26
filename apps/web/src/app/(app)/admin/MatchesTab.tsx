@@ -4,7 +4,7 @@ import { GAME_META } from "@jogos/shared";
 import { listMatches } from "@/lib/api";
 import { errorClass, formatDateTime, mutedClass, tagClass, useLoad } from "./useLoad";
 
-const STATUS = { RUNNING: "em andamento", FINISHED: "terminada", ABORTED: "interrompida" };
+const STATUS = { RUNNING: "em andamento", FINISHED: "terminada", ABORTED: "interrompida", PRACTICE: "treino" };
 
 export default function MatchesTab() {
   const { data, error } = useLoad(listMatches);

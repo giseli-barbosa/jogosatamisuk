@@ -18,6 +18,9 @@ function tokenFromCookie(header: string | undefined): string | undefined {
   return match ? decodeURIComponent(match[1]) : undefined;
 }
 
+/** O que a aba antiga ainda pode pedir: entrar, sair, criar sala e acertar o relógio. */
+const OLD_TAB_EVENTS: string[] = [C2S.ROOM_JOIN, C2S.ROOM_LEAVE, C2S.ROOM_CREATE, C2S.TIME_SYNC];
+
 function originAllowed(origin: string | undefined): boolean {
   if (!origin) return true;
   return origin === config.PUBLIC_ORIGIN;
@@ -61,6 +64,13 @@ export function attachRealtime(httpServer: HttpServer): Server {
 
   io.on("connection", (socket) => {
     void socket.join([userChannel(socket.data.user.id), sessionChannel(socket.data.sessionId)]);
+    // Só o dado e a função de resposta seguem adiante: outro argumento no lugar dela derrubaria o servidor.
+    socket.use((packet, next) => {
+      const ack = typeof packet[2] === "function" ? packet[2] : undefined;
+      packet.splice(1, packet.length, packet[1], ack);
+      if (!socket.data.otherTab || OLD_TAB_EVENTS.includes(packet[0])) return next();
+      ack?.({ ok: false, error: { code: "OTHER_TAB", message: "" } });
+    });
     registerRoomHandlers(io, socket);
     registerLobbyHandlers(io, socket);
     registerReactionHandlers(io, socket);

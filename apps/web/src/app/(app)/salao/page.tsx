@@ -14,6 +14,8 @@ export default function SalaoPage() {
   const [joinCode, setJoinCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** Jogo pedido por quem ainda está em outra sala. */
+  const [blocked, setBlocked] = useState<GameSlug | null>(null);
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
@@ -34,6 +36,7 @@ export default function SalaoPage() {
       if (busy) return;
       setBusy(true);
       setError("");
+      setBlocked(null);
       const socket = getSocket();
       if (!socket.connected) {
         setError("Sem conexão com o servidor. Recarregue a página.");
@@ -46,6 +49,7 @@ export default function SalaoPage() {
           router.push("/sala/" + ack.data.room.code);
         } else {
           setError(ack && ack.error ? codeText(ack.error.code) : "Falha ao criar a sala.");
+          if (ack?.error?.code === "ALREADY_IN_ROOM") setBlocked(gameSlug);
         }
       });
     },
@@ -53,6 +57,7 @@ export default function SalaoPage() {
   );
 
   const joinRoom = useCallback((watch: boolean) => {
+    setBlocked(null);
     const code = joinCode.trim().toUpperCase();
     if (!ROOM_CODE_PATTERN.test(code)) {
       setError("Código inválido. Use as 6 letras/números do convite.");
@@ -90,7 +95,7 @@ export default function SalaoPage() {
             <div key={slug} className="card-wood flex flex-col p-5">
               <h2 className="font-display text-lg font-bold text-felt-700">{meta.name}</h2>
               <p className="mt-1 text-xs text-felt-500">
-                {meta.minPlayers} a {meta.maxPlayers} jogadores
+                Até {meta.maxPlayers} jogadores, ou treino sozinho
               </p>
               <ul className="mt-3 space-y-1 text-xs text-felt-500">
                 {slug === "forca" && (
@@ -163,6 +168,15 @@ export default function SalaoPage() {
       {error.length > 0 && (
         <p role="alert" className="mt-4 rounded-lg bg-brass-500/10 px-3 py-2 text-sm text-brass-300">
           {error}
+          {blocked && (
+            <button
+              type="button"
+              className="ml-2 font-bold underline"
+              onClick={() => getSocket().emit(C2S.ROOM_LEAVE, {}, () => createRoom(blocked))}
+            >
+              Sair da outra e criar esta
+            </button>
+          )}
         </p>
       )}
     </main>

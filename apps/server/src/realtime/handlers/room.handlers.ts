@@ -19,16 +19,23 @@ import type { Room } from "../rooms/Room";
 const ok = <T>(data: T) => ({ ok: true as const, data });
 const fail = (code: string, message = "") => ({ ok: false as const, error: { code, message } });
 
-function notifyMatchSeatAdded(io: Server, room: Room, socket: Socket, userId: string): void {
-  if (!room.match) return;
-  const service = matchService as unknown as {
-    onSeatAdded?: (io: Server, room: Room, userId: string) => void;
-    sendSnapshot: (io: Server, room: Room, socket: Socket) => void;
-  };
-  if (typeof service.onSeatAdded === "function") {
-    service.onSeatAdded(io, room, userId);
-  }
-  service.sendSnapshot(io, room, socket);
+/** A pessoa joga por uma aba só: a mais nova fica e a antiga é avisada. */
+function releaseOldTab(io: Server, room: Room, previous: string | null, socket: Socket): void {
+  if (!previous || previous === socket.id) return;
+  const old = io.sockets.sockets.get(previous);
+  if (!old) return;
+  old.data.otherTab = true;
+  old.emit(S2C.ROOM_CLOSED, { reason: "OTHER_TAB" });
+  void old.leave(room.ioRoom);
+}
+
+/** Quem pode ir direto para uma cadeira. No meio da partida, os outros entram assistindo. */
+function canTakeSeat(room: Room, userId: string): boolean {
+  if (room.seats.size >= room.seatsMax) return false;
+  if (room.phase === "LOBBY" || !room.match) return true;
+  if (room.match.kicked.has(userId)) return false;
+  // Quem já jogava volta ao lugar. No treino, quem foi convidado não pode ficar do lado de fora.
+  return Object.hasOwn(room.match.totals, userId) || (room.match.practice && !room.allowSpectators);
 }
 
 export function registerRoomHandlers(io: Server, socket: Socket): void {
@@ -44,6 +51,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
       room.setTheme(parsed.data.themeId ?? "feltro");
       const seat = room.addSeat(user, socket.id);
       if (!seat) return ack?.(fail("ROOM_FULL"));
+      socket.data.otherTab = false;
       socket.join(room.ioRoom);
       ack?.(ok({ room: room.snapshot() }));
       rooms.broadcastLobby(io, room);
@@ -65,6 +73,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
     if (mine && mine.code !== room.code) return ack?.(fail("ALREADY_IN_ROOM"));
 
     rooms.cancelPendingRemoval(user.id);
+    const previousSocket = room.getSocketId(user.id);
 
     let role: RoomRole;
     if (room.isSeated(user.id)) {
@@ -76,11 +85,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
       if (!entry) return ack?.(fail("ROOM_FULL"));
       role = "spectator";
     } else {
-      const wantsSpectator =
-        parsed.data.asSpectator === true ||
-        room.phase !== "LOBBY" ||
-        room.seats.size >= room.seatsMax;
-      if (wantsSpectator) {
+      if (parsed.data.asSpectator === true || !canTakeSeat(room, user.id)) {
         if (!room.allowSpectators) {
           return ack?.(fail(room.phase !== "LOBBY" ? "MATCH_IN_PROGRESS" : "ROOM_FULL"));
         }
@@ -88,25 +93,30 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
         if (!entry) return ack?.(fail("ROOM_FULL"));
         role = "spectator";
       } else {
-        if (room.seats.size >= room.seatsMax) return ack?.(fail("ROOM_FULL"));
         const seat = room.addSeat(user, socket.id);
         if (!seat) return ack?.(fail("ROOM_FULL"));
         role = "player";
       }
     }
 
+    socket.data.otherTab = false;
+    releaseOldTab(io, room, previousSocket, socket);
     socket.join(room.ioRoom);
     ack?.(ok({ room: room.snapshot(), role }));
     io.to(room.ioRoom).emit(S2C.PRESENCE_UPDATED, { userId: user.id, connected: true, role });
     rooms.broadcastLobby(io, room);
-    if (role === "player") matchService.syncPresence(io, room);
+    // Também para quem volta: pode ter caído antes de a rodada começar e estar fora dela.
+    if (role === "player") matchService.onSeatAdded(io, room, user.id);
     if (room.match) matchService.sendSnapshot(io, room, socket);
   });
 
   socket.on(C2S.ROOM_LEAVE, (payload: unknown, ack?: (response: unknown) => void) => {
     const parsed = roomLeaveSchema.safeParse(payload ?? {});
     if (!parsed.success) return ack?.(fail("INVALID_BODY"));
+    const current = rooms.roomOf(user.id)?.getSocketId(user.id);
     rooms.leave(io, user.id);
+    // Saiu por outra aba: a que estava jogando precisa saber.
+    if (current && current !== socket.id) io.to(current).emit(S2C.ROOM_CLOSED, { reason: "LEFT_ELSEWHERE" });
     ack?.(ok({ left: true }));
   });
 
@@ -122,7 +132,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
     const moved = room.watch(user.id);
     if (!moved) return ack?.(fail("SPECTATORS_DISABLED"));
 
-    if (room.match) matchService.onSeatRemoved(io, room, user.id);
+    matchService.onSeatRemoved(io, room);
     io.to(room.ioRoom).emit(S2C.PRESENCE_UPDATED, {
       userId: user.id,
       connected: true,
@@ -143,6 +153,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
     if (!room.isSpectator(user.id)) return ack?.(fail("NOT_SEATED"));
     if (room.seats.size >= room.seatsMax) return ack?.(fail("ROOM_FULL"));
 
+    if (room.match?.kicked.has(user.id)) return ack?.(fail("OUT_OF_MATCH"));
     const seat = room.sit(user.id);
     if (!seat) return ack?.(fail("ROOM_FULL"));
 
@@ -152,7 +163,7 @@ export function registerRoomHandlers(io: Server, socket: Socket): void {
       role: "player",
     });
     rooms.broadcastLobby(io, room);
-    notifyMatchSeatAdded(io, room, socket, user.id);
+    matchService.onSeatAdded(io, room, user.id);
     ack?.(ok({ seated: true }));
   });
 }

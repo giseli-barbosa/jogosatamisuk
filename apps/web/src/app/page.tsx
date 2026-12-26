@@ -84,7 +84,7 @@ export default function HomePage() {
             >
               <p className="text-xs font-bold text-felt-700">{GAME_META[slug].name}</p>
               <p className="mt-1 text-[10px] text-felt-500">
-                {GAME_META[slug].minPlayers} a {GAME_META[slug].maxPlayers} jogadores
+                até {GAME_META[slug].maxPlayers} jogadores, ou treino
               </p>
             </div>
           ))}

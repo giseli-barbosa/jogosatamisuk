@@ -2,8 +2,6 @@
 import { randomInt } from "node:crypto";
 import type { Server, Socket } from "socket.io";
 import {
-  DEFAULT_ROOM_SETTINGS,
-  GAME_META,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   S2C,
@@ -14,15 +12,6 @@ import { config } from "../../config";
 import { userChannel } from "../hub";
 import { matchService } from "../../services/match.service";
 import { Room } from "./Room";
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function toNumber(value: unknown, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
 
 function managerError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
@@ -62,19 +51,8 @@ class RoomManager {
     if (this.rooms.size >= config.MAX_ROOMS) {
       throw managerError("ROOM_LIMIT", "Limite de salas simultâneas atingido");
     }
-    const meta = GAME_META[gameSlug];
-    const incoming = settings ?? {};
-    const requestedSeats = maxPlayers ?? toNumber(incoming.seatsMax, meta.maxPlayers);
-    const seatsMax = clamp(Math.floor(requestedSeats), 2, Math.min(8, meta.maxPlayers));
-    const allowSpectators =
-      typeof incoming.allowSpectators === "boolean"
-        ? incoming.allowSpectators
-        : DEFAULT_ROOM_SETTINGS.allowSpectators;
-    const merged = Object.assign({}, DEFAULT_ROOM_SETTINGS, meta.defaults, incoming, {
-      seatsMax,
-      allowSpectators,
-    });
-    const room = new Room(this.newCode(), gameSlug, hostId, seatsMax, merged, themeId ?? "feltro");
+    const seats = maxPlayers === undefined ? {} : { seatsMax: maxPlayers };
+    const room = new Room(this.newCode(), gameSlug, hostId, { ...settings, ...seats }, themeId ?? "feltro");
     this.rooms.set(room.code, room);
     return room;
   }
@@ -111,37 +89,23 @@ class RoomManager {
     }
   }
 
-  private scheduleRemoval(io: Server, room: Room, userId: string, role: "player" | "spectator"): void {
+  private scheduleRemoval(io: Server, room: Room, userId: string): void {
     this.cancelPendingRemoval(userId);
     const code = room.code;
     const timer = setTimeout(() => {
       this.pending.delete(userId);
       const current = this.rooms.get(code);
-      if (!current || !current.hasParticipant(userId)) return;
-
-      if (role === "player") {
-        const seat = current.seats.get(userId);
-        if (!seat || seat.connected) return;
-        current.removeSeat(userId);
-        io.to(current.ioRoom).emit(S2C.PRESENCE_UPDATED, {
-          userId,
-          connected: false,
-          removed: true,
-        });
-        this.broadcastLobby(io, current);
-        matchService.onSeatRemoved(io, current, userId);
-        return;
-      }
-
-      const spectator = current.spectators.get(userId);
-      if (!spectator || spectator.connected) return;
-      current.removeSpectator(userId);
+      const wasSeated = current?.isSeated(userId);
+      const entry = current?.seats.get(userId) ?? current?.spectators.get(userId);
+      if (!current || !entry || entry.connected) return;
+      current.removeParticipant(userId);
       io.to(current.ioRoom).emit(S2C.PRESENCE_UPDATED, {
         userId,
         connected: false,
         removed: true,
       });
       this.broadcastLobby(io, current);
+      if (wasSeated) matchService.onSeatRemoved(io, current);
     }, this.seatTtlMs);
     this.pending.set(userId, timer);
   }
@@ -166,7 +130,7 @@ class RoomManager {
       });
       this.broadcastLobby(io, room);
       matchService.syncPresence(io, room);
-      this.scheduleRemoval(io, room, userId, "player");
+      this.scheduleRemoval(io, room, userId);
       return;
     }
 
@@ -181,7 +145,7 @@ class RoomManager {
         role: "spectator",
       });
       this.broadcastLobby(io, room);
-      this.scheduleRemoval(io, room, userId, "spectator");
+      this.scheduleRemoval(io, room, userId);
     }
   }
 
@@ -195,7 +159,7 @@ class RoomManager {
     io.in(userChannel(userId)).socketsLeave(room.ioRoom);
     io.to(room.ioRoom).emit(S2C.PRESENCE_UPDATED, { userId, connected: false, removed: true });
     this.broadcastLobby(io, room);
-    if (wasSeated && room.match) matchService.onSeatRemoved(io, room, userId);
+    if (wasSeated) matchService.onSeatRemoved(io, room);
   }
 
   /** Atualiza o nome de quem já está conectado, sem precisar reconectar. */
@@ -233,6 +197,7 @@ class RoomManager {
       this.cancelPendingRemoval(participants[i]);
     }
     room.clearTimers();
+    room.closed = true;
     this.rooms.delete(code);
   }
 

@@ -1,20 +1,27 @@
 // apps/web/src/components/lobby/LobbySettings.tsx
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
+  C2S,
+  CATEGORY_LIMITS,
+  cleanCategories,
   DIFFICULTIES,
   DIFFICULTY_LABELS,
   GAME_META,
-  normalizeDifficulty,
+  MIN_SEATS,
+  SETTING_RANGES,
   STOP_IDLE_SECONDS,
   type Ack,
   type Difficulty,
-  type RoomSettings,
+  type NumericSetting,
   type RoomSnapshot,
   type RoomThemeId,
   type Spectator,
 } from "@jogos/shared";
+import ConfirmButton from "@/components/ui/ConfirmButton";
+import type { RoomSettingsControl } from "@/hooks/useRoomSettings";
+import { codeText } from "@/lib/messages";
 
 export type { RoomThemeId } from "@jogos/shared";
 export type LobbySpectator = Spectator;
@@ -151,6 +158,8 @@ export const ROOM_THEMES: RoomTheme[] = [
       "--color-brass-300": "#b4762e",
       "--color-ivory-50": "#fffdf6",
       "--color-ivory-100": "#f3ead6",
+      "--color-on-brass": "#fffdf6",
+      "--color-rule": "#4a3820",
       "--color-ink": "#3c2c18",
       "--color-paper": "#4a3820",
       "--color-muted": "#8a7355",
@@ -235,8 +244,10 @@ export function clearRoomTheme(target?: HTMLElement | null): void {
 export interface LobbySettingsProps {
   room: RoomSnapshot;
   me: string | null;
-  canStart: boolean;
-  onEmit: (event: string, payload: unknown) => Promise<Ack<unknown> | null | undefined>;
+  rules: RoomSettingsControl;
+  /** Fica `true` enquanto a lista de categorias digitada não for a da sala. */
+  unsaved: RefObject<boolean>;
+  onEmit: (event: string, payload: unknown) => Promise<Ack<unknown>>;
   onToast?: (message: string, isError: boolean) => void;
 }
 
@@ -256,83 +267,6 @@ const MEMORIA_LEVELS: Record<Difficulty, string> = {
   MUITO_DIFICIL: "Desenhos quase iguais: muda um detalhe só.",
 };
 
-interface Draft {
-  rounds: number;
-  maxErrors: number;
-  difficulty: Difficulty;
-  turnSeconds: number;
-  roundSeconds: number;
-  reviewSeconds: number;
-  minAnswers: number;
-  pairs: number;
-  categories: string;
-  seatsMax: number;
-  allowSpectators: boolean;
-}
-
-const DEFAULT_CATEGORIES = ["Nome", "Cidade", "Animal", "Fruta", "Cor", "Objeto", "Profissão", "Comida"];
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function readNumber(settings: Record<string, unknown>, key: string, fallback: number): number {
-  const parsed = Number(settings[key]);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function readBoolean(settings: Record<string, unknown>, key: string, fallback: boolean): boolean {
-  const value = settings[key];
-  return typeof value === "boolean" ? value : fallback;
-}
-
-function readCategories(settings: Record<string, unknown>): string[] {
-  const value = settings.categories;
-  if (Array.isArray(value)) {
-    const list = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
-    if (list.length >= 2) return list;
-  }
-  return DEFAULT_CATEGORIES;
-}
-
-function readDraft(room: RoomSnapshot): Draft {
-  const defaults = GAME_META[room.gameSlug].defaults;
-  const settings = room.settings;
-  return {
-    rounds: clamp(readNumber(settings, "rounds", readNumber(defaults, "rounds", 3)), 1, 10),
-    maxErrors: clamp(readNumber(settings, "maxErrors", readNumber(defaults, "maxErrors", 6)), 4, 10),
-    difficulty: normalizeDifficulty(settings.difficulty, normalizeDifficulty(defaults.difficulty, "MEDIA")),
-    turnSeconds: clamp(readNumber(settings, "turnSeconds", readNumber(defaults, "turnSeconds", 30)), 10, 60),
-    roundSeconds: clamp(readNumber(settings, "roundSeconds", readNumber(defaults, "roundSeconds", 90)), 30, 180),
-    reviewSeconds: clamp(readNumber(settings, "reviewSeconds", readNumber(defaults, "reviewSeconds", 30)), 10, 60),
-    minAnswers: clamp(
-      readNumber(settings, "minAnswers", readNumber(defaults, "minAnswers", 5)),
-      0,
-      readCategories(settings).length
-    ),
-    pairs: clamp(readNumber(settings, "pairs", readNumber(defaults, "pairs", 12)), 6, 24),
-    categories: readCategories(settings).join(", "),
-    seatsMax: clamp(readNumber(settings, "seatsMax", room.maxPlayers), 2, 8),
-    allowSpectators: readBoolean(settings, "allowSpectators", true),
-  };
-}
-
-function parseCategories(text: string): string[] | null {
-  const parts = text.split(/[,;\n]/);
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (let i = 0; i < parts.length; i += 1) {
-    const value = parts[i].trim().slice(0, 24);
-    if (value.length === 0) continue;
-    const key = value.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(value);
-  }
-  if (out.length < 2 || out.length > 12) return null;
-  return out;
-}
-
 const headingCls =
   "font-display text-sm font-bold uppercase tracking-[0.18em] text-[color:var(--color-brass-500)]";
 const labelCls = "text-xs font-semibold";
@@ -344,88 +278,93 @@ const btnGhost =
 const stepBtn =
   "grid size-8 place-items-center rounded-lg border border-[color:var(--color-wood-700)]/40 bg-[color:var(--color-ivory-100)] text-base font-bold transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--color-brass-500)]";
 
-export default function LobbySettings({ room, me, canStart, onEmit, onToast }: LobbySettingsProps) {
+export default function LobbySettings({ room, me, rules, unsaved, onEmit, onToast }: LobbySettingsProps) {
   const isHost = room.hostId === me;
   const seated = room.players.some((seat) => seat.userId === me);
-  const mySeat = room.players.find((seat) => seat.userId === me);
   const meta = GAME_META[room.gameSlug];
   const currentTheme = getRoomTheme(room.themeId);
   const freeSeats = Math.max(0, room.settings.seatsMax - room.players.length);
-  const locked = room.phase !== "LOBBY";
+  const locked = room.phase === "PLAYING";
+  const hostName = [...room.players, ...room.spectators].find((entry) => entry.userId === room.hostId)?.displayName;
+  const { settings, saving, change } = rules;
+  const difficulty = settings.difficulty as Difficulty;
+  const savedCategories = Array.isArray(settings.categories) ? (settings.categories as string[]) : [];
 
-  const [draft, setDraft] = useState<Draft>(() => readDraft(room));
-  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
+  // Texto das categorias enquanto o anfitrião digita; `null` mostra o que vale na sala.
+  const [categoriesText, setCategoriesText] = useState<string | null>(null);
+  const [categoriesError, setCategoriesError] = useState("");
+  const [askEvict, setAskEvict] = useState(false);
 
+  // Quem não pode mais editar não fica com um texto que a sala não tem.
+  const canEdit = isHost && !locked;
+  const editable = useRef(canEdit);
+  editable.current = canEdit;
   useEffect(() => {
-    if (!dirty) setDraft(readDraft(room));
-  }, [room, dirty]);
+    if (canEdit) return;
+    unsaved.current = false;
+    setCategoriesText(null);
+    setCategoriesError("");
+    setAskEvict(false);
+  }, [canEdit, unsaved]);
+
+  useEffect(
+    () => () => {
+      editable.current = false;
+      unsaved.current = false;
+    },
+    [unsaved]
+  );
+
+  const watchers = room.spectators.filter((entry) => entry.userId !== me);
+  const watching = room.spectators.length > watchers.length;
+  useEffect(() => {
+    if (watchers.length === 0) setAskEvict(false);
+  }, [watchers.length]);
 
   function notify(text: string, err: boolean) {
     setMsg({ text, err });
     if (onToast) onToast(text, err);
   }
 
-  function patch(partial: Partial<Draft>) {
-    setDraft((prev) => Object.assign({}, prev, partial));
-    setDirty(true);
-  }
-
-  async function emit(event: string, payload: unknown, okMessage?: string): Promise<boolean> {
+  async function emit(event: string, payload: unknown, okMessage?: string): Promise<void> {
     setBusy(true);
     setMsg(null);
-    try {
-      const ack = await onEmit(event, payload);
-      if (ack && ack.ok === true) {
-        if (okMessage) notify(okMessage, false);
-        return true;
-      }
-      const code = ack && ack.ok === false ? ack.error.code : "SEM_RESPOSTA";
-      const message = ack && ack.ok === false && ack.error.message ? ack.error.message : code;
-      notify(message, true);
-      return false;
-    } catch {
-      notify("Falha de comunicação com a sala.", true);
-      return false;
-    } finally {
-      setBusy(false);
-    }
+    const ack = await onEmit(event, payload);
+    setBusy(false);
+    if (!ack.ok) notify(ack.error.message || codeText(ack.error.code), true);
+    else if (okMessage) notify(okMessage, false);
   }
 
-  async function applySettings() {
-    if (!isHost) return;
-    if (draft.seatsMax < room.players.length) {
-      notify("Há mais jogadores sentados do que o novo limite.", true);
+  function dropCategories() {
+    unsaved.current = false;
+    setCategoriesText(null);
+    setCategoriesError("");
+  }
+
+  async function saveCategories() {
+    if (categoriesText === null) {
+      unsaved.current = false;
       return;
     }
-    const payload: Record<string, unknown> = {
-      seatsMax: clamp(draft.seatsMax, 2, 8),
-      allowSpectators: draft.allowSpectators,
-    };
-    if (room.gameSlug === "forca") {
-      payload.rounds = clamp(draft.rounds, 1, 10);
-      payload.maxErrors = clamp(draft.maxErrors, 4, 10);
-      payload.difficulty = draft.difficulty;
-      payload.turnSeconds = clamp(draft.turnSeconds, 10, 60);
-    } else if (room.gameSlug === "stop") {
-      const categories = parseCategories(draft.categories);
-      if (!categories) {
-        notify("Use de 2 a 12 categorias, com até 24 caracteres cada.", true);
-        return;
-      }
-      payload.rounds = clamp(draft.rounds, 1, 10);
-      payload.roundSeconds = clamp(draft.roundSeconds, 30, 180);
-      payload.reviewSeconds = clamp(draft.reviewSeconds, 10, 60);
-      payload.categories = categories;
-      payload.minAnswers = clamp(draft.minAnswers, 0, categories.length);
-    } else {
-      payload.pairs = clamp(draft.pairs, 6, 24);
-      payload.difficulty = draft.difficulty;
-      payload.turnSeconds = clamp(draft.turnSeconds, 10, 60);
+    const list = cleanCategories(categoriesText.split(/[,;\n]/));
+    if (list.length < CATEGORY_LIMITS.min || list.length > CATEGORY_LIMITS.max) {
+      unsaved.current = true;
+      setCategoriesError("Não salvo: use de " + CATEGORY_LIMITS.min + " a " + CATEGORY_LIMITS.max + " categorias diferentes.");
+      return;
     }
-    const ok = await emit("lobby:settings", { settings: payload }, "Configurações aplicadas.");
-    if (ok) setDirty(false);
+    unsaved.current = false;
+    setCategoriesError("");
+    const current = room.settings.categories;
+    if ((Array.isArray(current) && list.join("|") === current.join("|")) || (await change({ categories: list }))) {
+      // Se a pessoa já voltou a digitar, o texto novo fica.
+      setCategoriesText((text) => (text === categoriesText ? null : text));
+      return;
+    }
+    if (!editable.current) return;
+    unsaved.current = true;
+    setCategoriesError("Não salvo. O texto continua aqui: toque no campo e saia dele para tentar de novo.");
   }
 
   async function chooseTheme(themeId: RoomThemeId) {
@@ -452,71 +391,78 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
     notify("Tema exportado como JSON.", false);
   }
 
-  const categoryCount = parseCategories(draft.categories)?.length ?? 12;
-
-  function difficultySelect(notes: Record<Difficulty, string>) {
-    return (
-      <div>
-        <div className="flex items-center justify-between gap-3">
-          <label htmlFor="difficulty" className={labelCls}>
-            Dificuldade
-          </label>
-          <select
-            id="difficulty"
-            className="input-wood max-w-40"
-            value={draft.difficulty}
-            aria-describedby="difficulty-note"
-            onChange={(event) => patch({ difficulty: normalizeDifficulty(event.target.value, draft.difficulty) })}
-          >
-            {DIFFICULTIES.map((level) => (
-              <option key={level} value={level}>
-                {DIFFICULTY_LABELS[level]}
-              </option>
-            ))}
-          </select>
-        </div>
-        <p id="difficulty-note" className={"mt-1 " + mutedCls}>
-          {notes[draft.difficulty]}
-        </p>
+  const difficultySelect = (notes: Record<Difficulty, string>) => (
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor="difficulty" className={labelCls}>
+          Dificuldade
+        </label>
+        <select
+          id="difficulty"
+          className="input-wood max-w-40"
+          value={difficulty}
+          aria-describedby="difficulty-note"
+          onChange={(event) => change({ difficulty: event.target.value })}
+        >
+          {DIFFICULTIES.map((level) => (
+            <option key={level} value={level}>
+              {DIFFICULTY_LABELS[level]}
+            </option>
+          ))}
+        </select>
       </div>
-    );
-  }
+      <p id="difficulty-note" className={"mt-1 " + mutedCls}>
+        {notes[difficulty]}
+      </p>
+    </div>
+  );
 
-  function stepper(
-    label: string,
-    value: number,
-    min: number,
-    max: number,
-    step: number,
-    onChange: (next: number) => void
-  ) {
+  function stepper(label: string, key: NumericSetting | "seatsMax", min: number, max: number, step = 1) {
+    const value = Number(settings[key]);
+    const move = (next: number) => change({ [key]: Math.max(min, Math.min(max, next)) });
     return (
       <div className="flex items-center justify-between gap-3">
         <span className={labelCls}>{label}</span>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className={stepBtn}
-            disabled={!isHost || busy || locked || value <= min}
-            onClick={() => onChange(clamp(value - step, min, max))}
-            aria-label={"Diminuir " + label}
-          >
+          <button type="button" className={stepBtn} disabled={value <= min} onClick={() => move(value - step)} aria-label={"Diminuir " + label}>
             −
           </button>
           <span className="min-w-10 text-center text-sm font-bold">{value}</span>
-          <button
-            type="button"
-            className={stepBtn}
-            disabled={!isHost || busy || locked || value >= max}
-            onClick={() => onChange(clamp(value + step, min, max))}
-            aria-label={"Aumentar " + label}
-          >
+          <button type="button" className={stepBtn} disabled={value >= max} onClick={() => move(value + step)} aria-label={"Aumentar " + label}>
             +
           </button>
         </div>
       </div>
     );
   }
+
+  function slider(label: string, key: NumericSetting, step: number) {
+    const [min, max] = SETTING_RANGES[key];
+    return (
+      <div>
+        <div className="flex items-center justify-between">
+          <label htmlFor={key} className={labelCls}>
+            {label}
+          </label>
+          <span className="text-sm font-bold">{Number(settings[key])}s</span>
+        </div>
+        <input
+          id={key}
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={Number(settings[key])}
+          onChange={(event) => change({ [key]: Number(event.target.value) })}
+          className="mt-1 w-full accent-[color:var(--color-brass-500)]"
+        />
+      </div>
+    );
+  }
+
+  let note = "Só " + (hostName ?? "o anfitrião") + " muda as regras e o tema. O que mudar aparece aqui na hora.";
+  if (locked) note = "Partida em andamento: as regras só mudam entre uma partida e outra.";
+  else if (isHost) note = saving ? "Salvando..." : "Cada mudança vale na hora para todos na sala.";
 
   return (
     <section className="card-wood p-4 sm:p-5" style={{ color: "var(--color-ink)" }} aria-label="Configurações da sala">
@@ -525,25 +471,136 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
         <span className="ml-auto rounded-full border border-[color:var(--color-wood-700)]/40 px-2.5 py-0.5 text-[11px] font-semibold">
           Tema: {currentTheme.name}
         </span>
-        {dirty && (
-          <span className="rounded-full bg-[color:var(--color-brass-500)]/20 px-2.5 py-0.5 text-[11px] font-semibold">
-            Alterações pendentes
-          </span>
-        )}
       </div>
 
-      {!isHost && (
-        <p className="mt-2 rounded-lg bg-[color:var(--color-brass-500)]/10 px-3 py-2 text-xs">
-          Apenas o anfitrião altera regras e tema. Você pode reagir e, se houver lugar, sentar à mesa.
-        </p>
-      )}
+      <p className="mt-2 rounded-lg bg-[color:var(--color-brass-500)]/10 px-3 py-2 text-xs">{note}</p>
+
       {isHost && locked && (
-        <p className="mt-2 rounded-lg bg-[color:var(--color-brass-500)]/10 px-3 py-2 text-xs">
-          Partida em andamento: as regras só podem mudar no lobby.
-        </p>
+        <div className="mt-3">
+          <ConfirmButton
+            label="Encerrar partida"
+            confirmLabel="Encerrar para todos?"
+            disabled={busy}
+            onConfirm={() => void emit(C2S.MATCH_END, {}, "Partida encerrada.")}
+          />
+        </div>
       )}
 
-      <div className="mt-4">
+      <fieldset disabled={!canEdit} className="mt-5 space-y-3 border-0 p-0">
+        <legend className={headingCls}>Regras da partida</legend>
+
+        {room.gameSlug === "forca" && (
+          <>
+            {difficultySelect(FORCA_LEVELS)}
+            {stepper("Rodadas", "rounds", ...SETTING_RANGES.rounds)}
+            {stepper("Erros máximos", "maxErrors", ...SETTING_RANGES.maxErrors)}
+            {slider("Tempo por jogada", "turnSeconds", 5)}
+          </>
+        )}
+
+        {room.gameSlug === "stop" && (
+          <>
+            {stepper("Rodadas", "rounds", ...SETTING_RANGES.rounds)}
+            {slider("Tempo de preenchimento", "roundSeconds", 10)}
+            {slider("Tempo de revisão", "reviewSeconds", 5)}
+            {stepper("Mínimo de respostas para o STOP", "minAnswers", 0, savedCategories.length)}
+            <p className={mutedCls}>
+              Se ninguém escrever por {STOP_IDLE_SECONDS} segundos, o STOP é liberado sem esse mínimo.
+            </p>
+            <div>
+              <label htmlFor="categories" className={labelCls}>
+                Categorias ({CATEGORY_LIMITS.min} a {CATEGORY_LIMITS.max}, separadas por vírgula)
+              </label>
+              <textarea
+                id="categories"
+                className="input-wood mt-1 min-h-20"
+                value={categoriesText ?? savedCategories.join(", ")}
+                onChange={(event) => setCategoriesText(event.target.value)}
+                onBlur={saveCategories}
+                aria-invalid={categoriesError !== ""}
+                aria-describedby="categories-note"
+                spellCheck={false}
+              />
+              <p id="categories-note" role={categoriesError ? "alert" : undefined} className={categoriesError ? "text-xs font-bold" : mutedCls}>
+                {categoriesError || (canEdit ? "Salva ao sair do campo." : "")}
+              </p>
+              {categoriesError && (
+                <button
+                  type="button"
+                  className={btnGhost + " mt-2"}
+                  // Sem isto, o campo perde o foco antes do clique e salva o texto que se quer descartar.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={dropCategories}
+                >
+                  Voltar à lista da sala
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {room.gameSlug === "memoria" && (
+          <>
+            {difficultySelect(MEMORIA_LEVELS)}
+            {stepper("Pares", "pairs", ...SETTING_RANGES.pairs, 2)}
+            {slider("Tempo por jogada", "turnSeconds", 5)}
+          </>
+        )}
+
+        <div className="my-2 h-px bg-[color:var(--color-wood-700)]/30" />
+
+        {stepper("Lugares à mesa", "seatsMax", Math.max(MIN_SEATS, room.players.length), meta.maxPlayers)}
+
+        <div className="flex items-center justify-between gap-3">
+          <span className={labelCls}>Permitir espectadores</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.allowSpectators}
+            aria-label="Permitir espectadores"
+            onClick={() => {
+              if (settings.allowSpectators && watching) {
+                notify("Sente-se à mesa antes de desativar os espectadores.", true);
+              } else if (settings.allowSpectators && watchers.length > 0) setAskEvict(true);
+              else void change({ allowSpectators: !settings.allowSpectators });
+            }}
+            className={
+              "relative h-6 w-11 rounded-full transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-brass-500)] " +
+              (settings.allowSpectators ? "bg-[color:var(--color-brass-500)]" : "bg-[color:var(--color-wood-700)]/40")
+            }
+          >
+            <span
+              className={
+                "absolute top-0.5 size-5 rounded-full bg-[color:var(--color-ivory-50)] transition-all " +
+                (settings.allowSpectators ? "left-[22px]" : "left-0.5")
+              }
+            />
+          </button>
+        </div>
+
+        {askEvict && settings.allowSpectators && watchers.length > 0 && (
+          <div role="alert" className="rounded-lg bg-[color:var(--color-brass-500)]/10 px-3 py-2 text-xs">
+            <p>Quem está assistindo sai da sala: {watchers.map((entry) => entry.displayName).join(", ")}.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={btnPrimary}
+                onClick={() => {
+                  setAskEvict(false);
+                  void change({ allowSpectators: false });
+                }}
+              >
+                Desativar e tirar
+              </button>
+              <button type="button" className={btnGhost} onClick={() => setAskEvict(false)}>
+                Manter
+              </button>
+            </div>
+          </div>
+        )}
+      </fieldset>
+
+      <div className="mt-5">
         <h3 className={labelCls}>Tema da sala</h3>
         <div className="mt-2 grid grid-cols-4 gap-2" role="group" aria-label="Temas disponíveis">
           {ROOM_THEMES.map((theme) => {
@@ -583,171 +640,6 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
           </button>
         </div>
       </div>
-
-      <fieldset disabled={!isHost || busy || locked} className="mt-5 space-y-3 border-0 p-0">
-        <legend className={headingCls}>Regras da partida</legend>
-
-        {room.gameSlug === "forca" && (
-          <>
-            {stepper("Rodadas", draft.rounds, 1, 10, 1, (value) => patch({ rounds: value }))}
-            {stepper("Erros máximos", draft.maxErrors, 4, 10, 1, (value) => patch({ maxErrors: value }))}
-            {difficultySelect(FORCA_LEVELS)}
-            <div>
-              <div className="flex items-center justify-between">
-                <label htmlFor="forcaTurn" className={labelCls}>
-                  Tempo por turno
-                </label>
-                <span className="text-sm font-bold">{draft.turnSeconds}s</span>
-              </div>
-              <input
-                id="forcaTurn"
-                type="range"
-                min={10}
-                max={60}
-                step={5}
-                value={draft.turnSeconds}
-                onChange={(event) => patch({ turnSeconds: Number(event.target.value) })}
-                className="mt-1 w-full accent-[color:var(--color-brass-500)]"
-              />
-            </div>
-          </>
-        )}
-
-        {room.gameSlug === "stop" && (
-          <>
-            {stepper("Rodadas", draft.rounds, 1, 10, 1, (value) => patch({ rounds: value }))}
-            <div>
-              <div className="flex items-center justify-between">
-                <label htmlFor="roundSeconds" className={labelCls}>
-                  Tempo de preenchimento
-                </label>
-                <span className="text-sm font-bold">{draft.roundSeconds}s</span>
-              </div>
-              <input
-                id="roundSeconds"
-                type="range"
-                min={30}
-                max={180}
-                step={10}
-                value={draft.roundSeconds}
-                onChange={(event) => patch({ roundSeconds: Number(event.target.value) })}
-                className="mt-1 w-full accent-[color:var(--color-brass-500)]"
-              />
-            </div>
-            <div>
-              <div className="flex items-center justify-between">
-                <label htmlFor="reviewSeconds" className={labelCls}>
-                  Tempo de revisão
-                </label>
-                <span className="text-sm font-bold">{draft.reviewSeconds}s</span>
-              </div>
-              <input
-                id="reviewSeconds"
-                type="range"
-                min={10}
-                max={60}
-                step={5}
-                value={draft.reviewSeconds}
-                onChange={(event) => patch({ reviewSeconds: Number(event.target.value) })}
-                className="mt-1 w-full accent-[color:var(--color-brass-500)]"
-              />
-            </div>
-            {stepper("Respostas para poder dizer STOP", Math.min(draft.minAnswers, categoryCount), 0, categoryCount, 1, (value) =>
-              patch({ minAnswers: value })
-            )}
-            <p className={mutedCls}>
-              Se ninguém escrever por {STOP_IDLE_SECONDS} segundos, o STOP é liberado sem esse mínimo.
-            </p>
-            <div>
-              <label htmlFor="categories" className={labelCls}>
-                Categorias (2 a 12, separadas por vírgula)
-              </label>
-              <textarea
-                id="categories"
-                className="input-wood mt-1 min-h-20"
-                value={draft.categories}
-                onChange={(event) => patch({ categories: event.target.value })}
-                spellCheck={false}
-              />
-            </div>
-          </>
-        )}
-
-        {room.gameSlug === "memoria" && (
-          <>
-            {stepper("Pares", draft.pairs, 6, 24, 2, (value) => patch({ pairs: value }))}
-            {difficultySelect(MEMORIA_LEVELS)}
-            <div>
-              <div className="flex items-center justify-between">
-                <label htmlFor="memTurn" className={labelCls}>
-                  Tempo por turno
-                </label>
-                <span className="text-sm font-bold">{draft.turnSeconds}s</span>
-              </div>
-              <input
-                id="memTurn"
-                type="range"
-                min={10}
-                max={60}
-                step={5}
-                value={draft.turnSeconds}
-                onChange={(event) => patch({ turnSeconds: Number(event.target.value) })}
-                className="mt-1 w-full accent-[color:var(--color-brass-500)]"
-              />
-            </div>
-          </>
-        )}
-
-        <div className="my-2 h-px bg-[color:var(--color-wood-700)]/30" />
-
-        {stepper("Lugares à mesa", draft.seatsMax, 2, 8, 1, (value) => patch({ seatsMax: value }))}
-
-        <div className="flex items-center justify-between gap-3">
-          <span className={labelCls}>Permitir espectadores</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={draft.allowSpectators}
-            aria-label="Permitir espectadores"
-            onClick={() => patch({ allowSpectators: !draft.allowSpectators })}
-            className={
-              "relative h-6 w-11 rounded-full transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-brass-500)] " +
-              (draft.allowSpectators ? "bg-[color:var(--color-brass-500)]" : "bg-[color:var(--color-wood-700)]/40")
-            }
-          >
-            <span
-              className={
-                "absolute top-0.5 size-5 rounded-full bg-[color:var(--color-ivory-50)] transition-all " +
-                (draft.allowSpectators ? "left-[22px]" : "left-0.5")
-              }
-            />
-          </button>
-        </div>
-
-        {!draft.allowSpectators && room.spectators.length > 0 && (
-          <p className="rounded-lg bg-[color:var(--color-brass-500)]/10 px-3 py-2 text-[11px]">
-            Ao aplicar, {room.spectators.length} espectador(es) serão removidos da sala.
-          </p>
-        )}
-
-        <div className="flex flex-wrap gap-2 pt-1">
-          <button type="button" className={btnPrimary} disabled={!isHost || busy || locked || !dirty} onClick={applySettings}>
-            {busy ? "Aplicando" : "Aplicar configurações"}
-          </button>
-          <button
-            type="button"
-            className={btnGhost}
-            disabled={!isHost || busy || !dirty}
-            onClick={() => {
-              setDraft(readDraft(room));
-              setDirty(false);
-              setMsg(null);
-            }}
-          >
-            Descartar
-          </button>
-        </div>
-      </fieldset>
 
       <div className="mt-5">
         <h3 className={headingCls}>Arquibancada</h3>
@@ -789,7 +681,7 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
             <button
               type="button"
               className={btnGhost}
-              disabled={busy || !room.settings.allowSpectators}
+              disabled={busy || !room.settings.allowSpectators || (locked && room.players.length === 1)}
               onClick={() => emit("room:watch", {}, "Você foi para a arquibancada.")}
             >
               Assistir como espectador
@@ -806,33 +698,6 @@ export default function LobbySettings({ room, me, canStart, onEmit, onToast }: L
           )}
         </div>
       </div>
-
-      <div className="mt-5 flex flex-wrap gap-2">
-        <button
-          type="button"
-          className={btnGhost}
-          disabled={busy || !seated}
-          onClick={() => emit("lobby:ready", { ready: !(mySeat && mySeat.ready) })}
-        >
-          {mySeat && mySeat.ready ? "Cancelar prontidão" : "Estou pronto"}
-        </button>
-        {isHost && room.phase === "LOBBY" && (
-          <button type="button" className={btnPrimary} disabled={busy || !canStart} onClick={() => emit("game:start", {})}>
-            Iniciar partida
-          </button>
-        )}
-        {isHost && room.phase === "ENDED" && (
-          <button type="button" className={btnPrimary} disabled={busy} onClick={() => emit("match:restart", {}, "Revanche iniciada.")}>
-            Jogar revanche
-          </button>
-        )}
-      </div>
-
-      {!canStart && room.phase === "LOBBY" && (
-        <p className={mutedCls}>
-          Todos os jogadores conectados precisam estar prontos (mínimo de {meta.minPlayers}).
-        </p>
-      )}
 
       {msg && (
         <p

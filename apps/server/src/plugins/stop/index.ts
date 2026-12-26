@@ -2,7 +2,7 @@
 import {
   GAME_META,
   normalizeAnswer,
-  STOP_DEFAULT_CATEGORIES,
+  normalizeSettings,
   STOP_IDLE_SECONDS,
   type PlayerSeat,
 } from "@jogos/shared";
@@ -13,6 +13,7 @@ import type {
   GamePlugin,
   RoundResult,
 } from "../../engine/GamePlugin";
+import { AWAY_MS } from "../../engine/turns";
 
 /** Voto sobre uma palavra dentro de uma categoria. `word` vem normalizada. */
 export interface StopVote {
@@ -46,6 +47,8 @@ export interface StopState {
   done: string[];
   seated: string[];
   online: string[];
+  /** Até quando a revisão espera por quem caiu durante ela. */
+  awayUntil: Record<string, number>;
   /** Guardados aqui para continuar mostrando as palavras de quem saiu. */
   names: Record<string, string>;
   roundIndex: number;
@@ -62,38 +65,11 @@ export const STOP_REVIEW_EXTRA_MS = 60_000;
 
 const LETTERS = "ABCDEFGHILMNOPRSTUV";
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function toNumber(value: unknown, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
 function cleanAnswer(value: unknown): string {
   return String(value ?? "")
     .replace(/[\u0000-\u001f]/g, "")
     .trim()
     .slice(0, 40);
-}
-
-function readCategories(value: unknown): string[] {
-  if (!Array.isArray(value)) return STOP_DEFAULT_CATEGORIES.slice();
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (let i = 0; i < value.length; i += 1) {
-    const item = value[i];
-    if (typeof item !== "string") continue;
-    const trimmed = item.trim().slice(0, 24);
-    if (trimmed.length === 0) continue;
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(trimmed);
-  }
-  if (out.length < 2) return STOP_DEFAULT_CATEGORIES.slice();
-  return out.slice(0, 12);
 }
 
 function emptyAnswers(players: string[]): Record<string, Record<string, string>> {
@@ -183,7 +159,6 @@ function scoreRound(state: StopState): {
 
 class StopPlugin implements GamePlugin<StopState> {
   slug = "stop";
-  minPlayers = 2;
   maxPlayers = 8;
   defaultSettings: Record<string, unknown> = Object.assign({}, GAME_META.stop.defaults);
   ctx?: GameContext;
@@ -197,14 +172,11 @@ class StopPlugin implements GamePlugin<StopState> {
   ): StopState {
     this.ctx = ctx;
     const players = seats.map((seat) => seat.userId);
-    const roundSeconds = clamp(Math.floor(toNumber(settings.roundSeconds, 90)), 30, 180);
-    const reviewSeconds = clamp(Math.floor(toNumber(settings.reviewSeconds, 30)), 10, 60);
-    const categories = readCategories(settings.categories);
-    const minAnswers = clamp(
-      Math.floor(toNumber(settings.minAnswers, Number(GAME_META.stop.defaults.minAnswers))),
-      0,
-      categories.length
-    );
+    const rules = normalizeSettings("stop", settings);
+    const roundSeconds = Number(rules.roundSeconds);
+    const reviewSeconds = Number(rules.reviewSeconds);
+    const minAnswers = Number(rules.minAnswers);
+    const categories = rules.categories as string[];
     const state: StopState = {
       game: "stop",
       letter: LETTERS[ctx.rng.int(LETTERS.length)],
@@ -227,6 +199,7 @@ class StopPlugin implements GamePlugin<StopState> {
       done: [],
       seated: players.slice(),
       online: players.slice(),
+      awayUntil: {},
       names: Object.fromEntries(seats.map((seat) => [seat.userId, seat.displayName])),
       roundIndex,
       finished: false,
@@ -246,6 +219,9 @@ class StopPlugin implements GamePlugin<StopState> {
       this.ctx.clearTimer("round");
       this.ctx.clearTimer("idle");
       this.ctx.setTimer(state.reviewSeconds * 1000, "review");
+      // Quem caiu pouco antes do STOP ainda está no prazo de voltar.
+      const wait = Math.max(0, ...state.voters.filter((id) => !state.online.includes(id)).map((id) => (state.awayUntil[id] ?? 0) - now));
+      if (wait > 0) this.ctx.setTimer(wait, "away");
     }
   }
 
@@ -281,7 +257,9 @@ class StopPlugin implements GamePlugin<StopState> {
       }
       return { state };
     }
-    const voting = state.voters.filter((id) => state.online.includes(id));
+    const voting = state.voters.filter(
+      (id) => state.online.includes(id) || (state.seated.includes(id) && now < (state.awayUntil[id] ?? 0))
+    );
     if (voting.length === 0 || !voting.every((id) => state.done.includes(id))) return { state };
     this.finish(state);
     return { state, roundOver: true };
@@ -376,6 +354,7 @@ class StopPlugin implements GamePlugin<StopState> {
       if (state.phase === "ANSWERING") state.stopReleased = true;
       return { state };
     }
+    if (timerId === "away") return this.advance(state, now);
     if (timerId === "review") {
       this.finish(state);
       return { state, roundOver: true };
@@ -393,14 +372,21 @@ class StopPlugin implements GamePlugin<StopState> {
 
   onPresence(state: StopState, seats: PlayerSeat[], now: number): ActionResult<StopState> {
     if (state.finished) return { state };
-    state.seated = seats.map((seat) => seat.userId);
+    const wasOnline = state.online;
     state.online = seats.filter((seat) => seat.connected).map((seat) => seat.userId);
     for (const seat of seats) {
+      if (!seat.connected && !state.players.includes(seat.userId)) continue;
       state.names[seat.userId] = seat.displayName;
       if (state.players.includes(seat.userId)) continue;
       state.players.push(seat.userId);
       state.answers[seat.userId] = {};
     }
+    // Quem está fora desde antes da rodada não segura os outros.
+    state.seated = seats.map((seat) => seat.userId).filter((id) => state.players.includes(id));
+    // Recarregar a página não pode custar a chance de contestar.
+    const dropped = state.seated.filter((id) => wasOnline.includes(id) && !state.online.includes(id));
+    for (const id of dropped) state.awayUntil[id] = now + AWAY_MS;
+    if (state.phase === "REVIEW" && dropped.length > 0) this.ctx?.setTimer(AWAY_MS, "away");
     return this.advance(state, now);
   }
 

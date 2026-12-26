@@ -52,7 +52,7 @@ export interface AdminMatch {
   id: string;
   roomCode: string;
   gameSlug: GameSlug;
-  status: "RUNNING" | "FINISHED" | "ABORTED";
+  status: "RUNNING" | "FINISHED" | "ABORTED" | "PRACTICE";
   roundsTotal: number;
   startedAt: string;
   endedAt: string | null;

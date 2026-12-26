@@ -70,13 +70,14 @@ export const lobbyKickSchema = z.object({ userId: z.string().min(1) });
 export const lobbyPromoteSchema = z.object({ userId: z.string().min(1) });
 export const lobbyThemeSchema = z.object({ themeId: z.enum(ROOM_THEME_IDS) });
 
-export const gameStartSchema = emptyPayloadSchema;
+/** `solo` confirma que a pessoa sabe que vai treinar sem oponente. */
+export const gameStartSchema = z.object({ solo: z.boolean().optional() });
 export const gameActionSchema = z.object({
   action: z.object({ type: z.string().min(1) }).passthrough(),
 });
 export const roundForceEndSchema = emptyPayloadSchema;
 export const matchEndSchema = emptyPayloadSchema;
-export const matchRestartSchema = emptyPayloadSchema;
+export const matchRestartSchema = gameStartSchema;
 
 export const reactionSchema = z.object({ reactionId: z.enum(REACTION_IDS) });
 export const timeSyncSchema = z.object({ t0: z.number().optional() });

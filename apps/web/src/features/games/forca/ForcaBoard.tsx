@@ -52,6 +52,7 @@ function describeMove(move: any, name: string): string {
   if (move.kind === "miss") return name + " disse " + move.letter + ", que não tem na palavra.";
   if (move.kind === "wrongWord") return name + " arriscou " + move.word + " e errou.";
   if (move.kind === "word") return name + " acertou a palavra inteira!";
+  if (move.kind === "away") return name + " está sem conexão. A vez passou, sem contar erro.";
   return "O tempo de " + name + " acabou.";
 }
 
