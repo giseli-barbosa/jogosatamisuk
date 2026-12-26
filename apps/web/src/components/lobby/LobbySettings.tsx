@@ -662,7 +662,7 @@ export default function LobbySettings({ room, me, rules, unsaved, onEmit, onToas
                 {isHost && spectator.userId !== me && freeSeats > 0 && (
                   <button
                     type="button"
-                    className="rounded-full bg-[color:var(--color-brass-500)] px-2 py-0.5 text-[10px] font-bold text-[color:var(--color-ink)] disabled:opacity-50"
+                    className="rounded-full bg-[color:var(--color-brass-500)] px-2 py-0.5 text-[10px] font-bold text-[color:var(--color-on-brass,var(--color-ink))] disabled:opacity-50"
                     disabled={busy}
                     onClick={() =>
                       emit("lobby:promote", { userId: spectator.userId }, spectator.displayName + " foi convidado a sentar.")

@@ -22,7 +22,7 @@ export interface StopReviewProps {
 const focusCls =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-brass-300)]";
 const voteCls = "min-h-10 rounded-lg border font-bold transition " + focusCls + " ";
-const chosenCls = "border-transparent bg-[color:var(--color-brass-500)] text-[color:var(--color-ink)]";
+const chosenCls = "border-transparent bg-[color:var(--color-brass-500)] text-[color:var(--color-on-brass,var(--color-ink))]";
 const idleCls =
   "border-[color:var(--color-brass-500)]/60 text-[color:var(--color-paper)] hover:bg-[color:var(--color-felt-500)]";
 
@@ -60,7 +60,7 @@ export function StopReview({ state, me, act }: StopReviewProps) {
         className={
           "rounded-xl px-4 py-2 text-center text-sm font-bold " +
           (waiting > 0
-            ? "sticky top-[6.5rem] z-10 bg-[color:var(--color-brass-500)] text-[color:var(--color-ink)] shadow-lg sm:top-[4.5rem]"
+            ? "sticky top-[6.5rem] z-10 bg-[color:var(--color-brass-500)] text-[color:var(--color-on-brass,var(--color-ink))] shadow-lg sm:top-[4.5rem]"
             : "bg-[color:var(--color-felt-900)]/40")
         }
       >
@@ -74,7 +74,7 @@ export function StopReview({ state, me, act }: StopReviewProps) {
             aria-label={category}
             className="rounded-2xl border border-[color:var(--color-brass-500)]/30 bg-[color:var(--color-felt-900)]/40 p-3"
           >
-            <h3 className="font-display text-base font-bold text-[color:var(--color-brass-300)]">{category}</h3>
+            <h3 className="font-display text-base font-bold text-[color:var(--color-rule,var(--color-brass-300))]">{category}</h3>
             <ul className="mt-1 divide-y divide-[color:var(--color-brass-500)]/15">
               {players.map((userId) => {
                 const word = wordOf(userId, category);
@@ -95,7 +95,7 @@ export function StopReview({ state, me, act }: StopReviewProps) {
                           {userId === me ? " (você)" : ""}
                         </span>
                         {contest && !finished && (
-                          <b className="shrink-0 text-[color:var(--color-brass-300)]">
+                          <b className="shrink-0 text-[color:var(--color-rule,var(--color-brass-300))]">
                             {contest.annulled
                               ? "· caindo"
                               : (contest.missing === 1 ? "· falta 1" : "· faltam " + contest.missing) + " para cair"}
@@ -177,7 +177,7 @@ export function StopReview({ state, me, act }: StopReviewProps) {
             disabled={doneMe}
             onClick={() => act({ type: "reviewDone" })}
             className={
-              "rounded-xl bg-[color:var(--color-brass-500)] px-5 py-2.5 text-sm font-bold text-[color:var(--color-ink)] disabled:opacity-60 " +
+              "rounded-xl bg-[color:var(--color-brass-500)] px-5 py-2.5 text-sm font-bold text-[color:var(--color-on-brass,var(--color-ink))] disabled:opacity-60 " +
               focusCls
             }
           >
