@@ -6,7 +6,8 @@ Registrado em 26/12/2026, a partir de dois defeitos relatados depois do PR nº 8
 ## Princípio
 
 O estado da sala vive no servidor. A tela mostra o que a sala tem e nunca guarda uma versão própria
-que os outros não veem.
+que os outros não veem. A única exceção é o texto das categorias do Stop enquanto é digitado, e por
+isso a partida não começa com esse texto por salvar.
 
 ## Configuração da sala
 
@@ -20,14 +21,17 @@ no painel, mas a sala, os outros jogadores e a partida continuavam no nível ant
 | --- | --- |
 | O anfitrião muda uma regra | Vale na hora. Não existe mais o botão "Aplicar". |
 | Vários cliques seguidos, ou arrastar um controle | As mudanças são juntadas e enviadas em ordem, uma de cada vez. |
-| Categorias do Stop | São salvas ao sair do campo. Menos de 2 ou mais de 12 não são salvas, e o campo avisa. |
-| O servidor recusa a mudança | O painel volta ao valor da sala e mostra o motivo. |
-| Iniciar logo depois de mudar | O início espera a última mudança ser salva. |
-| Quem não é anfitrião | Vê o mesmo painel, sem poder mexer, a lista "Regras desta sala" na mesa e um aviso a cada mudança. |
+| Categorias do Stop | São salvas ao sair do campo. Se a lista tiver menos de 2 ou mais de 12, ou se o envio falhar, o texto fica no campo com o aviso "Não salvo", e a partida não começa até corrigir ou voltar à lista da sala. |
+| Tirar categorias | O mínimo de respostas para o STOP desce junto, se passar do número de categorias. |
+| O servidor recusa a mudança, ou a conexão cai | O painel volta ao valor da sala e mostra o motivo. As outras mudanças feitas junto continuam valendo. |
+| Iniciar logo depois de mudar | O início espera a última mudança ser salva. Se ela for recusada, a partida não começa. |
+| Quem não é anfitrião | Vê o mesmo painel, sem poder mexer, a lista "Regras desta sala" na mesa e um aviso com o que mudou. Mudanças seguidas saem num aviso só. |
 | Quem entra depois | Recebe a configuração que vale naquele momento. |
 | Partida em andamento | As regras ficam travadas para todos. O anfitrião pode encerrar a partida. |
 | Desativar espectadores com gente assistindo | Pede um segundo clique e avisa quem sai. |
 | Mudar uma regra depois de alguém ficar pronto | A pessoa continua pronta, mas é avisada da mudança. |
+| Revanche | Começa sem pedir "Estou pronto" de novo. |
+| O anfitrião sai ou cai | Ao sair, ou 30 segundos depois de cair, o posto passa para outra pessoa da sala. Ele não o recupera ao voltar. |
 
 A lista de regras de cada jogo, com faixas e padrões, fica em `normalizeSettings`
 (`packages/shared/src/settings.ts`). A sala e os três jogos usam essa mesma função; valores fora da
@@ -45,27 +49,40 @@ Vale para os três jogos.
 **O aviso.** Ao iniciar sem outra pessoa conectada à mesa, a tela pergunta "Treinar sozinho?" e oferece
 "Treinar sozinho", "Esperar alguém" e "Copiar convite". Se alguém sentar com o aviso aberto, ele se fecha.
 Quem confere é o servidor: sem a confirmação, ele recusa o início com `SOLO_CONFIRM`. A revanche segue a
-mesma regra. Sozinho, o anfitrião não precisa clicar em "Estou pronto".
+mesma regra, menos logo depois de um treino: "Treinar de novo" começa direto. Sozinho, o anfitrião não
+precisa clicar em "Estou pronto". Se ele só assiste e há uma pessoa à mesa, o aviso diz o nome dela.
 
 **O que não conta.** Treino terminado fica no banco como `PRACTICE`: aparece no painel administrativo como
 "treino" e não entra em ranking, histórico nem medalhas. Sem isso, bastaria jogar sozinho para subir no
-ranking. É treino a partida em que uma pessoa só jogou, do início ao fim. Se alguém sentar no meio, vira
-partida normal. Se havia oponente e ele saiu, continua sendo partida normal.
+ranking. O que decide é o começo: partida iniciada por uma pessoa só é treino até o fim, mesmo que alguém
+sente depois. Para valer, o anfitrião encerra o treino e começa outra. Partida iniciada com oponente é
+normal até o fim, mesmo que ele saia.
+
+**Quem chega durante um treino** entra assistindo, pode sentar e jogar, e o anfitrião é avisado. Se a sala
+não permite espectadores, a pessoa vai direto para a mesa.
 
 ## Presença durante a partida
 
 - **Cair na própria vez** (Forca e Memória): a mesa espera até 10 segundos e passa a vez, sem contar erro.
   Quem volta antes disso recupera o prazo que tinha, sem ganhar mais.
 - **Quem está desconectado** é pulado até voltar.
-- **Quem estava fora quando a rodada começou** entra na fila ao voltar.
+- **Quem estava fora quando a rodada começou** entra na fila e no placar ao voltar. Quem não volta não leva derrota.
+- **O lugar de quem cai** fica guardado por 30 segundos (`SEAT_TTL_SECONDS`). Depois disso, enquanto a partida
+  durar, quem já jogava pode voltar ao lugar, se houver vaga. A partida só é interrompida quando não resta
+  nenhum lugar ocupado.
+- **Cair na revisão do Stop**: os outros esperam até 10 segundos, para recarregar a página não custar a chance de contestar.
+- **Encerrar ou sair na tela do último resultado** não anula a partida, que já estava decidida.
 - **Quem senta no meio** joga por último naquela volta.
 - **Quem sai** mantém nome e pontos no resultado, e os pares já virados. As cartas não ficam abertas para o próximo.
 - **Sala vazia**: quem entrar primeiro vira o anfitrião.
-- **Mesma conta em duas abas**: vale a mais nova. A antiga avisa e oferece voltar.
+- **Mesma conta em duas abas**: vale a mais nova. A antiga avisa, deixa de mandar comandos e oferece voltar.
 - **Relógio**: a contagem usa a hora do servidor, e não a do aparelho.
 
 ## Fora desta entrega
 
 - **Empate**: a vitória ainda vai só para o primeiro da lista.
 - **Medalhas** aparecem com o código interno, e não com um nome.
+- **Oponente que sai cedo**: a partida continua valendo ranking para quem ficou, sem ninguém para contestar no Stop.
+- **Conferir as palavras no treino de Stop**: não dá para derrubar a própria palavra.
+- **Outros botões dourados no tema Pergaminho** (dentro dos jogos) têm contraste baixo, como antes.
 - **Queda do servidor**: as salas vivem na memória e se perdem quando ele reinicia.
