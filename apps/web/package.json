@@ -5,8 +5,7 @@
   "scripts": {
     "dev": "next dev -p 3005",
     "build": "next build",
-    "start": "next start -p 3005",
-    "lint": "next lint"
+    "start": "next start -p 3005"
   },
   "dependencies": {
     "@jogos/shared": "*",
@@ -16,7 +15,7 @@
     "react-dom": "^19.0.0",
     "server-only": "^0.0.1",
     "socket.io-client": "^4.8.0",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.0.0",

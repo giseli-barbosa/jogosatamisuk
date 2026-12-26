@@ -42,7 +42,7 @@ export const emptyPayloadSchema = z.object({});
 export const roomCreateSchema = z.object({
   gameSlug: z.enum(GAME_SLUGS),
   maxPlayers: z.number().int().min(1).max(8).optional(),
-  settings: z.record(z.unknown()).optional(),
+  settings: z.record(z.string(), z.unknown()).optional(),
   themeId: z.enum(ROOM_THEME_IDS).optional(),
 });
 
