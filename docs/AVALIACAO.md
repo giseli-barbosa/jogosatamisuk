@@ -28,7 +28,6 @@ o build de produção passa e o Stop roda com três jogadores.
 - `docker compose up --build`: o Docker Desktop estava desligado. A imagem
   Alpine pode exigir `apk add openssl` para o Prisma.
 - F5 e queda de conexão durante a rodada.
-- Reinício do servidor com partida em andamento (as salas ficam só em memória).
 - Quem já tinha um banco criado com `db push` e passar a usar migrações precisa
   marcar a inicial como aplicada:
   `npx prisma migrate resolve --applied 0_init` (em `apps/server`).
@@ -40,13 +39,13 @@ Ordem sugerida.
 | # | Problema | Proposta | Precisa de decisão? |
 |---|---|---|---|
 | 1 | Resposta com letra errada pontua se ninguém contestar | manter: só cai por contestação | decidido: é regra da casa, sem checagem automática |
-| 2 | Empate dá vitória a um só (o ranking mostra vitórias com 0 ponto) | vitória partilhada; sem vencedor se todos zerarem | sim |
+| 2 | Empate dá vitória a um só (o ranking mostra vitórias com 0 ponto) | feito em 26/12: vitória partilhada; sem vencedor se todos zerarem. Partidas antigas não são recalculadas | decidido |
 | 3 | STOP pode ser apertado com tudo em branco | exigir todas as categorias preenchidas | sim |
 | 4 | Dependências com falhas conhecidas (`next`, `zod`, `prisma`) | atualizar em tarefa própria, com os testes | não |
 | 5 | Cronômetro usa o relógio do aparelho | feito em 26/12: usa o evento `time:sync` | não |
 | 6 | Contestação não pode ser desfeita | o botão alterna o voto | não |
-| 7 | Anfitrião não tem botão para encerrar rodada ou partida | feito em 26/12 para a partida; a rodada continua sem botão | não |
-| 8 | Salas somem quando o servidor reinicia | aceitar e avisar na tela, ou gravar o estado | sim |
+| 7 | Anfitrião não tem botão para encerrar rodada ou partida | feito em 26/12, para a partida e para a rodada | não |
+| 8 | Salas somem quando o servidor reinicia | feito em 26/12: aceito, com aviso na tela; as partidas órfãs viram interrompidas quando o servidor sobe | decidido |
 
 ## Melhorias
 

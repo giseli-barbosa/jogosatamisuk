@@ -79,11 +79,39 @@ não permite espectadores, a pessoa vai direto para a mesa.
 - **Mesma conta em duas abas**: vale a mais nova. A antiga avisa, deixa de mandar comandos e oferece voltar.
 - **Relógio**: a contagem usa a hora do servidor, e não a do aparelho.
 
+## Resultado e empate
+
+- **Mesma pontuação, mesma colocação**: 1, 1, 3. Quem empata em primeiro vence junto: cada um ganha a vitória
+  no ranking e as medalhas "Primeira Vitória" e "Tricampeão", se for o caso.
+- **Todos com zero ponto**: ninguém vence. O resultado, o histórico e o painel dizem "sem vencedor".
+- **Ranking**: mesmas vitórias e mesmos pontos dão a mesma posição.
+- **Partidas antigas** ficam como foram gravadas: a regra vale para as que terminam a partir de agora.
+- **Medalhas** aparecem com o nome e com quem as ganhou.
+
+## Encerrar a rodada
+
+O anfitrião tem "Encerrar rodada" ao lado de "Encerrar partida". Encerrar a rodada conta os pontos feitos até ali;
+encerrar a partida anula tudo, a não ser que a última rodada já tenha sido contada. No Stop, o primeiro uso
+para o preenchimento e abre a revisão, e o segundo encerra a revisão. A Memória tem uma rodada só, então a
+partida termina junto. Depois de a rodada ser contada, o botão fica desligado e o servidor recusa o pedido
+com `ROUND_OVER`.
+
+## Letra do Stop
+
+A letra não se repete na sala até as 19 saírem, mesmo de uma partida para outra. É a mesma lista que evita
+repetir palavras na Forca.
+
+## Queda do servidor
+
+As salas vivem na memória e se perdem quando o servidor reinicia. Quem estava numa delas vê, ao reconectar, que
+a sala não existe mais, que o servidor talvez tenha reiniciado, e um botão para o salão. A tela não afirma o
+motivo, porque a sala também some por ficar vazia ou por ação do administrador. Se foi a sessão que acabou, a
+tela diz isso. Ao subir, o servidor marca como interrompidas as partidas que ficaram "em andamento" e apaga as
+sessões vencidas ou encerradas, o que ele repete uma vez por dia.
+
 ## Fora desta entrega
 
-- **Empate**: a vitória ainda vai só para o primeiro da lista.
-- **Medalhas** aparecem com o código interno, e não com um nome.
 - **Oponente que sai cedo**: a partida continua valendo ranking para quem ficou, sem ninguém para contestar no Stop.
 - **Conferir as palavras no treino de Stop**: não dá para derrubar a própria palavra.
-- **Outros botões dourados no tema Pergaminho** (dentro dos jogos) têm contraste baixo, como antes.
-- **Queda do servidor**: as salas vivem na memória e se perdem quando ele reinicia.
+- **Letras que faltaram na Forca**, no tema Pergaminho: aparecem em dourado sobre fundo claro no fim da rodada, com
+  contraste de até 3,5. A palavra inteira aparece logo abaixo, em texto escuro.
