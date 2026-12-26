@@ -35,7 +35,7 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
     if (!room) return ack?.(fail("ROOM_NOT_FOUND"));
     if (room.hostId !== user.id) return ack?.(fail("HOST_ONLY"));
     if (!room.match) return ack?.(fail("MATCH_IN_PROGRESS", "Nenhuma partida ativa"));
-    matchService.forceEndRound(io, room);
+    if (!matchService.forceEndRound(io, room)) return ack?.(fail("ROUND_OVER"));
     ack?.(ok({ ending: true }));
   });
 

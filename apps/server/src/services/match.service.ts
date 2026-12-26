@@ -271,25 +271,27 @@ class MatchService {
     if (result.roundOver) void this.endRound(io, room);
   }
 
-  forceEndRound(io: Server, room: Room): void {
+  /** Devolve `false` se não há rodada para encerrar: a atual já foi contada, ou a partida está acabando. */
+  forceEndRound(io: Server, room: Room): boolean {
     const match = room.match;
     const plugin = this.pluginOf(room);
     if (!match || match.closing || room.phase !== "PLAYING") return;
     if (!plugin || !plugin.onTimer) {
       void this.endRound(io, room);
-      return;
+      return true;
     }
     let result;
     try {
       result = plugin.onTimer(match.state, "force", Date.now());
     } catch {
       void this.endRound(io, room);
-      return;
+      return true;
     }
     match.state = result.state;
     room.version += 1;
     this.emitState(io, room, S2C.GAME_STATE);
     if (result.roundOver) void this.endRound(io, room);
+    return true;
   }
 
   private async endRound(io: Server, room: Room): Promise<void> {

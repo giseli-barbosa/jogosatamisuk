@@ -218,6 +218,14 @@ export default function SalaPage({ params, searchParams }: {
 
   const sendAction = useCallback(
     (action: Record<string, unknown>): Promise<Ack<unknown>> => emit("game:action", { action }),
+  const round = game
+    ? {
+        index: game.roundIndex,
+        answering: game.state?.phase === "ANSWERING",
+        over: game.roundCounted === true || game.state?.finished === true,
+      }
+    : null;
+
     [emit]
   );
 
@@ -527,7 +535,7 @@ export default function SalaPage({ params, searchParams }: {
           </div>
 
           <aside className="min-w-0">
-            <LobbySettings room={room} me={me} rules={rules} unsaved={unsaved} onEmit={emit} onToast={showToast} />
+            <LobbySettings room={room} round={round} me={me} rules={rules} unsaved={unsaved} onEmit={emit} onToast={showToast} />
           </aside>
         </div>
       </div>

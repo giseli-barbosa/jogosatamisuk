@@ -37,6 +37,7 @@ const MESSAGES: Record<string, string> = {
   SESSION_ENDED: "Sua sessão foi encerrada. Entre novamente.",
   OTHER_TAB: "Você abriu esta sala em outra aba ou aparelho.",
   LEFT_ELSEWHERE: "Você saiu desta sala em outra aba ou aparelho.",
+  ROUND_OVER: "Esta rodada já terminou.",
   HOST_ONLY: "Só o anfitrião pode fazer isso.",
   NOT_READY: "Falta alguém se marcar como pronto.",
   OFFLINE: "Sem conexão com o servidor.",
