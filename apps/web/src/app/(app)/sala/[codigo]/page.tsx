@@ -10,7 +10,7 @@ import { copyText } from "@/lib/clipboard";
 import { codeText } from "@/lib/messages";
 import { useRoom } from "@/hooks/useRoom";
 import { useRoomSettings } from "@/hooks/useRoomSettings";
-import { describeRules } from "@/lib/rules";
+import { describeRoom } from "@/lib/rules";
 import SoloDialog from "@/components/lobby/SoloDialog";
 import StartPanel from "@/components/lobby/StartPanel";
 import PlayerSeatCard from "@/components/lobby/PlayerSeat";
@@ -29,7 +29,7 @@ interface GameView {
   totals?: Record<string, number>;
   /** Os pontos desta rodada já entraram em `totals`. */
   roundCounted?: boolean;
-  /** Uma pessoa só jogou esta partida. */
+  /** Começou sem oponente: não vale para o ranking. */
   practice?: boolean;
 }
 
@@ -50,6 +50,9 @@ interface StandingsView {
 }
 
 type StartEvent = typeof C2S.GAME_START | typeof C2S.MATCH_RESTART;
+
+/** Espera as mudanças seguidas acabarem, para sair um aviso só. */
+const RULE_NOTICE_MS = 700;
 
 const headerButton =
   "rounded-full border border-[color:var(--color-brass-500)]/50 px-4 py-1.5 text-sm font-semibold text-[color:var(--color-paper)] transition hover:bg-[color:var(--color-felt-700)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--color-brass-300)]";
@@ -156,32 +159,47 @@ export default function SalaPage({ params, searchParams }: {
   }, [phase]);
 
   // Os outros são avisados do que o anfitrião mudou.
-  const rulesRef = useRef<Record<string, string> | null>(null);
+  const announced = useRef<Record<string, string> | null>(null);
   const settings = room?.settings;
   const gameSlug = room?.gameSlug;
   const hostId = room?.hostId;
   useEffect(() => {
     if (!settings || !gameSlug) return;
-    const list = describeRules(gameSlug, settings);
-    const before = rulesRef.current;
-    rulesRef.current = Object.fromEntries(list.map((rule) => [rule.key, rule.value]));
-    const changed = before && hostId !== me ? list.filter((rule) => before[rule.key] !== rule.value) : [];
-    if (changed.length > 0) {
-      showToast("Regra nova: " + changed.map((rule) => rule.label + ": " + rule.value).join(" · "), false);
+    const list = describeRoom(gameSlug, settings);
+    const values = Object.fromEntries(list.map((rule) => [rule.key, rule.value]));
+    if (!announced.current || hostId === me) {
+      announced.current = values;
+      return;
     }
+    const timer = window.setTimeout(() => {
+      const before = announced.current ?? values;
+      announced.current = values;
+      const changed = list.filter((rule) => before[rule.key] !== rule.value);
+      if (changed.length === 0) return;
+      const news = changed.map((rule) => rule.label + ": " + rule.value).join(" · ");
+      showToast((changed.length === 1 ? "Regra nova: " : "Regras novas: ") + news, false);
+    }, RULE_NOTICE_MS);
+    return () => window.clearTimeout(timer);
   }, [settings, gameSlug, hostId, me, showToast]);
 
   const [starting, setStarting] = useState(false);
-  /** Início que espera a confirmação de treino. */
-  const [soloFor, setSoloFor] = useState<StartEvent | null>(null);
+  /** Lista de categorias digitada e ainda não aceita pela sala. */
+  const unsaved = useRef(false);
+  /** Início que espera a confirmação de treino, e quem estava à mesa quando o aviso abriu. */
+  const [soloFor, setSoloFor] = useState<{ event: StartEvent; player?: string } | null>(null);
   const connectedPlayers = room ? room.players.filter((seat) => seat.connected) : [];
   const alone = connectedPlayers.length === 1;
-  const newcomer = soloFor && connectedPlayers.length > 1 ? connectedPlayers.find((seat) => seat.userId !== me) : undefined;
+  const hostAlone = alone && connectedPlayers[0].userId === hostId;
+  // O aviso só vale enquanto houver uma pessoa à mesa e quem clicou ainda for o anfitrião.
+  const soloOver = soloFor !== null && (!alone || hostId !== me);
+  const newcomer = soloFor && connectedPlayers.length > 1
+    ? connectedPlayers.find((seat) => seat.userId !== soloFor.player)?.displayName
+    : undefined;
   useEffect(() => {
-    if (!newcomer) return;
+    if (!soloOver) return;
     setSoloFor(null);
-    showToast(newcomer.displayName + " está à mesa: já dá para jogar junto.", false);
-  }, [newcomer, showToast]);
+    if (newcomer) showToast(newcomer + " está à mesa: já dá para jogar junto.", false);
+  }, [soloOver, newcomer, showToast]);
 
   const theme = getRoomTheme(room ? room.themeId : "feltro");
   const themeStyle = useMemo(() => Object.assign({}, theme.vars) as unknown as CSSProperties, [theme]);
@@ -221,18 +239,21 @@ export default function SalaPage({ params, searchParams }: {
   /** Sem oponente, primeiro avisa que será um treino. O servidor confere de novo na hora de começar. */
   async function start(event: StartEvent, solo = false) {
     if (starting) return;
-    if (alone && !solo) {
-      setSoloFor(event);
+    // No celular, tocar no botão nem sempre tira o foco do campo, e é ao sair dele que as categorias são salvas.
+    const field = document.getElementById("categories");
+    if (field && document.activeElement === field) field.blur();
+    if (unsaved.current) {
+      showToast("A lista de categorias não foi salva. Corrija antes de iniciar.", true);
+      field?.focus();
       return;
     }
+    const ask = () => setSoloFor({ event, player: connectedPlayers[0]?.userId });
+    if (alone && !solo) return ask();
     setStarting(true);
     const saved = await rules.flush();
     const ack = saved ? await emit(event, solo ? { solo: true } : {}) : null;
     setStarting(false);
-    if (ack && !ack.ok && ack.error.code === "SOLO_CONFIRM") {
-      setSoloFor(event);
-      return;
-    }
+    if (ack && !ack.ok && ack.error.code === "SOLO_CONFIRM" && alone) return ask();
     setSoloFor(null);
     if (ack) showFailure(ack);
   }
@@ -363,7 +384,7 @@ export default function SalaPage({ params, searchParams }: {
               type="button"
               disabled={freeSeats === 0}
               onClick={() => void actions.sit().then(showFailure)}
-              className="ml-auto rounded-xl bg-[color:var(--color-brass-500)] px-4 py-2 text-sm font-bold text-[color:var(--color-ink)] disabled:opacity-50"
+              className="ml-auto rounded-xl bg-[color:var(--color-brass-500)] px-4 py-2 text-sm font-bold text-[color:var(--color-on-brass,var(--color-ink))] disabled:opacity-50"
             >
               {freeSeats === 0 ? "Mesa cheia" : "Sentar à mesa"}
             </button>
@@ -388,7 +409,7 @@ export default function SalaPage({ params, searchParams }: {
                       {isHost && room.spectators.length > 0 &&
                         " " + room.spectators.map((entry) => entry.displayName).join(", ") +
                           (room.spectators.length === 1 ? " está assistindo" : " estão assistindo") +
-                          ": encerre o treino para jogarem juntos."}
+                          ": encerre o treino para começar uma partida valendo."}
                     </p>
                   )}
                   <Board state={game.state} me={me} send={sendAction} players={room.players} />
@@ -412,7 +433,7 @@ export default function SalaPage({ params, searchParams }: {
                   seat={seat}
                   isHost={seat.userId === room.hostId}
                   isMe={seat.userId === me}
-                  playing={room.phase === "PLAYING" || (alone && isHost)}
+                  playing={room.phase === "PLAYING" || hostAlone}
                   isTurn={seat.userId === turnUserId}
                   deadlineAt={deadlineAt}
                   turnSeconds={turnSeconds}
@@ -469,10 +490,11 @@ export default function SalaPage({ params, searchParams }: {
                     <button
                       type="button"
                       disabled={starting}
-                      onClick={() => void start(C2S.MATCH_RESTART)}
+                      // Quem acabou de treinar já sabe que está sozinho.
+                      onClick={() => void start(C2S.MATCH_RESTART, alone && standings.practice === true)}
                       className="rounded-xl bg-[color:var(--color-felt-700)] px-4 py-2 text-sm font-semibold text-[color:var(--color-paper)]"
                     >
-                      {alone ? "Jogar de novo" : "Jogar revanche"}
+                      {!alone ? "Jogar revanche" : standings.practice ? "Treinar de novo" : "Jogar de novo"}
                     </button>
                   )}
                   <button
@@ -488,7 +510,7 @@ export default function SalaPage({ params, searchParams }: {
           </div>
 
           <aside className="min-w-0">
-            <LobbySettings room={room} me={me} rules={rules} onEmit={emit} onToast={showToast} />
+            <LobbySettings room={room} me={me} rules={rules} unsaved={unsaved} onEmit={emit} onToast={showToast} />
           </aside>
         </div>
       </div>
@@ -499,13 +521,13 @@ export default function SalaPage({ params, searchParams }: {
 
       <ReactionLayer items={reactions} />
 
-      {soloFor && !newcomer && (
+      {soloFor && !soloOver && (
         <SoloDialog
           gameSlug={room.gameSlug}
           playerName={connectedPlayers.find((seat) => seat.userId !== me)?.displayName ?? null}
           awayNames={room.players.filter((seat) => !seat.connected).map((seat) => seat.displayName)}
           busy={starting}
-          onConfirm={() => void start(soloFor, true)}
+          onConfirm={() => void start(soloFor.event, true)}
           onWait={() => setSoloFor(null)}
           onInvite={() => {
             setSoloFor(null);
@@ -520,7 +542,7 @@ export default function SalaPage({ params, searchParams }: {
           className={
             "fixed left-1/2 top-24 z-[70] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl px-4 py-2 text-sm font-semibold shadow-lg " +
             (toast.err
-              ? "bg-[color:var(--color-brass-500)] text-[color:var(--color-ink)]"
+              ? "bg-[color:var(--color-brass-500)] text-[color:var(--color-on-brass,var(--color-ink))]"
               : "bg-[color:var(--color-felt-700)] text-[color:var(--color-paper)]")
           }
         >

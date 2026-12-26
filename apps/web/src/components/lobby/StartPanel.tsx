@@ -12,6 +12,10 @@ export interface StartPanelProps {
   onStart: () => void;
 }
 
+/** Botão dourado. No tema claro o texto escuro some no dourado, e vira claro. */
+const goldCls =
+  "bg-[color:var(--color-brass-500)] text-[color:var(--color-on-brass,var(--color-ink))]";
+
 const focusCls =
   " focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-brass-300)]";
 
@@ -21,12 +25,14 @@ export function StartPanel({ room, me, canStart, busy, onReady, onStart }: Start
   const mySeat = room.players.find((seat) => seat.userId === me);
   const connected = room.players.filter((seat) => seat.connected);
   const missing = connected.filter((seat) => !seat.ready);
-  const alone = connected.length === 1;
+  const hostAlone = connected.length === 1 && connected[0].userId === room.hostId;
   const hostName = [...room.players, ...room.spectators].find((entry) => entry.userId === room.hostId)?.displayName;
   const host = hostName ?? "O anfitrião";
 
   let text = "Ninguém sentado à mesa.";
-  if (alone && isHost && mySeat) text = "Você está sozinho à mesa. Convide alguém ou inicie um treino.";
+  if (hostAlone) {
+    text = isHost ? "Você está sozinho à mesa. Convide alguém ou inicie um treino." : "Só " + host + " está à mesa por enquanto.";
+  }
   else if (missing.length > 0) {
     text = "Falta ficar pronto: " + missing.map((seat) => (seat.userId === me ? "você" : seat.displayName)).join(", ") + ".";
   } else if (connected.length > 0) text = isHost ? "Todos prontos. É só iniciar." : "Todos prontos. " + host + " inicia a partida.";
@@ -45,7 +51,7 @@ export function StartPanel({ room, me, canStart, busy, onReady, onStart }: Start
             key={rule.key}
             className="rounded-2xl border border-[color:var(--color-brass-500)]/50 bg-[color:var(--color-felt-900)]/50 px-3 py-1 text-sm"
           >
-            {rule.label}: <b className="text-[color:var(--color-brass-300)]">{rule.value}</b>
+            {rule.label}: <b className="text-[color:var(--color-rule,var(--color-brass-300))]">{rule.value}</b>
           </li>
         ))}
       </ul>
@@ -54,7 +60,7 @@ export function StartPanel({ room, me, canStart, busy, onReady, onStart }: Start
       </p>
 
       <div className="mt-5 flex flex-wrap justify-center gap-2">
-        {mySeat && !(alone && isHost) && (
+        {mySeat && !hostAlone && (
           <button
             type="button"
             disabled={busy}
@@ -64,7 +70,7 @@ export function StartPanel({ room, me, canStart, busy, onReady, onStart }: Start
               focusCls +
               (mySeat.ready
                 ? " border border-[color:var(--color-brass-500)]/60"
-                : " bg-[color:var(--color-brass-500)] text-[color:var(--color-ink)]")
+                : " " + goldCls)
             }
           >
             {mySeat.ready ? "Cancelar prontidão" : "Estou pronto"}
@@ -76,7 +82,8 @@ export function StartPanel({ room, me, canStart, busy, onReady, onStart }: Start
             disabled={busy || !canStart}
             onClick={onStart}
             className={
-              "min-h-11 rounded-xl bg-[color:var(--color-brass-500)] px-5 text-sm font-bold text-[color:var(--color-ink)] transition disabled:cursor-not-allowed disabled:opacity-50" +
+              goldCls +
+              " min-h-11 rounded-xl px-5 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-50" +
               focusCls
             }
           >

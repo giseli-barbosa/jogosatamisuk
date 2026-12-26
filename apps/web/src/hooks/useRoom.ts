@@ -79,21 +79,21 @@ export function useRoom(code: string, asSpectator = false): UseRoomResult {
       return Promise.resolve(failAck("OFFLINE", "Sem conexão com a sala."));
     }
     return new Promise<Ack<unknown>>((resolve) => {
-      let settled = false;
-      const timer = window.setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        resolve(failAck("TIMEOUT", "O servidor não respondeu a tempo."));
-      }, ACK_TIMEOUT_MS);
-      socket.emit(event, payload, (ack: unknown) => {
-        if (settled) return;
-        settled = true;
+      const settle = (ack: Ack<unknown>) => {
         window.clearTimeout(timer);
-        if (ack && typeof ack === "object" && "ok" in ack) {
-          resolve(ack as Ack<unknown>);
-        } else {
-          resolve(failAck("INVALID_ACK", "Resposta inválida do servidor."));
-        }
+        socket.off("disconnect", dropped);
+        resolve(ack);
+      };
+      // A resposta a um pedido não chega depois de uma queda: não adianta esperar por ela.
+      const dropped = () => settle(failAck("OFFLINE", "A conexão caiu. Tente de novo."));
+      const timer = window.setTimeout(
+        () => settle(failAck("TIMEOUT", "O servidor não respondeu a tempo.")),
+        ACK_TIMEOUT_MS
+      );
+      socket.once("disconnect", dropped);
+      socket.emit(event, payload, (ack: unknown) => {
+        const valid = ack && typeof ack === "object" && "ok" in ack;
+        settle(valid ? (ack as Ack<unknown>) : failAck("INVALID_ACK", "Resposta inválida do servidor."));
       });
     });
   }, []);

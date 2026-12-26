@@ -1,7 +1,7 @@
 // apps/web/src/components/lobby/LobbySettings.tsx
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import {
   C2S,
   CATEGORY_LIMITS,
@@ -158,6 +158,8 @@ export const ROOM_THEMES: RoomTheme[] = [
       "--color-brass-300": "#b4762e",
       "--color-ivory-50": "#fffdf6",
       "--color-ivory-100": "#f3ead6",
+      "--color-on-brass": "#fffdf6",
+      "--color-rule": "#4a3820",
       "--color-ink": "#3c2c18",
       "--color-paper": "#4a3820",
       "--color-muted": "#8a7355",
@@ -243,6 +245,8 @@ export interface LobbySettingsProps {
   room: RoomSnapshot;
   me: string | null;
   rules: RoomSettingsControl;
+  /** Fica `true` enquanto a lista de categorias digitada não for a da sala. */
+  unsaved: RefObject<boolean>;
   onEmit: (event: string, payload: unknown) => Promise<Ack<unknown>>;
   onToast?: (message: string, isError: boolean) => void;
 }
@@ -274,7 +278,7 @@ const btnGhost =
 const stepBtn =
   "grid size-8 place-items-center rounded-lg border border-[color:var(--color-wood-700)]/40 bg-[color:var(--color-ivory-100)] text-base font-bold transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--color-brass-500)]";
 
-export default function LobbySettings({ room, me, rules, onEmit, onToast }: LobbySettingsProps) {
+export default function LobbySettings({ room, me, rules, unsaved, onEmit, onToast }: LobbySettingsProps) {
   const isHost = room.hostId === me;
   const seated = room.players.some((seat) => seat.userId === me);
   const meta = GAME_META[room.gameSlug];
@@ -290,17 +294,24 @@ export default function LobbySettings({ room, me, rules, onEmit, onToast }: Lobb
   const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
   // Texto das categorias enquanto o anfitrião digita; `null` mostra o que vale na sala.
   const [categoriesText, setCategoriesText] = useState<string | null>(null);
-  const [categoriesError, setCategoriesError] = useState(false);
+  const [categoriesError, setCategoriesError] = useState("");
   const [askEvict, setAskEvict] = useState(false);
 
   // Quem não pode mais editar não fica com um texto que a sala não tem.
   const canEdit = isHost && !locked;
   useEffect(() => {
     if (canEdit) return;
+    unsaved.current = false;
     setCategoriesText(null);
-    setCategoriesError(false);
+    setCategoriesError("");
     setAskEvict(false);
-  }, [canEdit]);
+  }, [canEdit, unsaved]);
+
+  const watchers = room.spectators.filter((entry) => entry.userId !== me);
+  const watching = room.spectators.length > watchers.length;
+  useEffect(() => {
+    if (watchers.length === 0) setAskEvict(false);
+  }, [watchers.length]);
 
   function notify(text: string, err: boolean) {
     setMsg({ text, err });
@@ -316,14 +327,32 @@ export default function LobbySettings({ room, me, rules, onEmit, onToast }: Lobb
     else if (okMessage) notify(okMessage, false);
   }
 
-  function saveCategories() {
-    if (categoriesText === null) return;
-    const list = cleanCategories(categoriesText.split(/[,;\n]/));
-    const invalid = list.length < CATEGORY_LIMITS.min || list.length > CATEGORY_LIMITS.max;
-    setCategoriesError(invalid);
-    if (invalid) return;
-    if (list.join("|") !== savedCategories.join("|")) change({ categories: list });
+  function dropCategories() {
+    unsaved.current = false;
     setCategoriesText(null);
+    setCategoriesError("");
+  }
+
+  async function saveCategories() {
+    if (categoriesText === null) {
+      unsaved.current = false;
+      return;
+    }
+    const list = cleanCategories(categoriesText.split(/[,;\n]/));
+    if (list.length < CATEGORY_LIMITS.min || list.length > CATEGORY_LIMITS.max) {
+      unsaved.current = true;
+      setCategoriesError("Não salvo: use de " + CATEGORY_LIMITS.min + " a " + CATEGORY_LIMITS.max + " categorias diferentes.");
+      return;
+    }
+    unsaved.current = false;
+    setCategoriesError("");
+    if (list.join("|") === savedCategories.join("|") || (await change({ categories: list }))) {
+      // Se a pessoa já voltou a digitar, o texto novo fica.
+      setCategoriesText((current) => (current === categoriesText ? null : current));
+      return;
+    }
+    unsaved.current = true;
+    setCategoriesError("Não salvo. O texto continua aqui: toque no campo e saia dele para tentar de novo.");
   }
 
   async function chooseTheme(themeId: RoomThemeId) {
@@ -476,15 +505,18 @@ export default function LobbySettings({ room, me, rules, onEmit, onToast }: Lobb
                 value={categoriesText ?? savedCategories.join(", ")}
                 onChange={(event) => setCategoriesText(event.target.value)}
                 onBlur={saveCategories}
-                aria-invalid={categoriesError}
+                aria-invalid={categoriesError !== ""}
                 aria-describedby="categories-note"
                 spellCheck={false}
               />
               <p id="categories-note" role={categoriesError ? "alert" : undefined} className={categoriesError ? "text-xs font-bold" : mutedCls}>
-                {categoriesError
-                  ? "Não salvo: use de " + CATEGORY_LIMITS.min + " a " + CATEGORY_LIMITS.max + " categorias diferentes."
-                  : "Salva ao sair do campo."}
+                {categoriesError || (canEdit ? "Salva ao sair do campo." : "")}
               </p>
+              {categoriesError && (
+                <button type="button" className={btnGhost + " mt-2"} onClick={dropCategories}>
+                  Voltar à lista da sala
+                </button>
+              )}
             </div>
           </>
         )}
@@ -509,8 +541,10 @@ export default function LobbySettings({ room, me, rules, onEmit, onToast }: Lobb
             aria-checked={settings.allowSpectators}
             aria-label="Permitir espectadores"
             onClick={() => {
-              if (settings.allowSpectators && room.spectators.length > 0) setAskEvict(true);
-              else change({ allowSpectators: !settings.allowSpectators });
+              if (settings.allowSpectators && watching) {
+                notify("Sente-se à mesa antes de desativar os espectadores.", true);
+              } else if (settings.allowSpectators && watchers.length > 0) setAskEvict(true);
+              else void change({ allowSpectators: !settings.allowSpectators });
             }}
             className={
               "relative h-6 w-11 rounded-full transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-brass-500)] " +
@@ -526,16 +560,16 @@ export default function LobbySettings({ room, me, rules, onEmit, onToast }: Lobb
           </button>
         </div>
 
-        {askEvict && settings.allowSpectators && room.spectators.length > 0 && (
+        {askEvict && settings.allowSpectators && watchers.length > 0 && (
           <div role="alert" className="rounded-lg bg-[color:var(--color-brass-500)]/10 px-3 py-2 text-xs">
-            <p>Quem está assistindo sai da sala: {room.spectators.map((entry) => entry.displayName).join(", ")}.</p>
+            <p>Quem está assistindo sai da sala: {watchers.map((entry) => entry.displayName).join(", ")}.</p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button
                 type="button"
                 className={btnPrimary}
                 onClick={() => {
                   setAskEvict(false);
-                  change({ allowSpectators: false });
+                  void change({ allowSpectators: false });
                 }}
               >
                 Desativar e tirar
@@ -629,7 +663,7 @@ export default function LobbySettings({ room, me, rules, onEmit, onToast }: Lobb
             <button
               type="button"
               className={btnGhost}
-              disabled={busy || !room.settings.allowSpectators}
+              disabled={busy || !room.settings.allowSpectators || (locked && room.players.length === 1)}
               onClick={() => emit("room:watch", {}, "Você foi para a arquibancada.")}
             >
               Assistir como espectador

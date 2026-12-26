@@ -6,6 +6,14 @@ export interface Rule {
   value: string;
 }
 
+/** Tudo o que o anfitrião controla: as regras da partida e quem cabe na sala. */
+export function describeRoom(gameSlug: GameSlug, raw: RoomSettings): Rule[] {
+  return describeRules(gameSlug, raw).concat(
+    { key: "seatsMax", label: "Lugares à mesa", value: String(raw.seatsMax) },
+    { key: "allowSpectators", label: "Espectadores", value: raw.allowSpectators ? "permitidos" : "não permitidos" }
+  );
+}
+
 /** As regras da sala em palavras, para todos lerem o mesmo. */
 export function describeRules(gameSlug: GameSlug, raw: RoomSettings): Rule[] {
   const settings = normalizeSettings(gameSlug, raw);

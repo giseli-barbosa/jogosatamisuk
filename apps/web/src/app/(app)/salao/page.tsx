@@ -57,6 +57,7 @@ export default function SalaoPage() {
   );
 
   const joinRoom = useCallback((watch: boolean) => {
+    setBlocked(null);
     const code = joinCode.trim().toUpperCase();
     if (!ROOM_CODE_PATTERN.test(code)) {
       setError("Código inválido. Use as 6 letras/números do convite.");
