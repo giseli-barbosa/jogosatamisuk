@@ -157,6 +157,8 @@ class MemoriaPlugin implements GamePlugin<MemoriaState> {
     if (state.finished) return { state };
 
     if (timerId === "force") {
+      // O par virado conta, mesmo que a conferência não tenha terminado.
+      if (state.flipped.length === 2) this.settle(state, currentPlayer(state));
       this.finish(state);
       return { state, roundOver: true };
     }
